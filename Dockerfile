@@ -1,6 +1,6 @@
 ARG BUN_IMAGE=oven/bun:1.4.4
 ARG NGINX_IMAGE=nginx:alpine
-FROM ${BUN_IMAGE} AS base
+FROM ${BUN_IMAGE:-oven/bun:1.4.4} AS base
 WORKDIR /app
 COPY package.json bun.lock tsconfig.json ./
 COPY packages/domain/package.json packages/domain/package.json
@@ -19,7 +19,7 @@ CMD ["sh", "-c", "bun run db:migrate && bun run db:seed && bun run apps/api/src/
 FROM base AS web-build
 RUN bun run build
 
-FROM ${NGINX_IMAGE} AS web
+FROM ${NGINX_IMAGE:-nginx:alpine} AS web
 COPY infra/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=web-build /app/apps/web/dist /usr/share/nginx/html
 EXPOSE 80
