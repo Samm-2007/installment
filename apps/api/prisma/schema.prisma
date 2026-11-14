@@ -29,7 +29,7 @@ model Session {
 }
 model Settings {
   id Int @id @default(1)
-  organization String @default("دفترچه اقساط مهران")
+  organization String @default("دفترچه اقساط")
   annualRate Decimal @default(18) @db.Decimal(8,4)
   interestMethod String @default("ANNUITY")
   penaltyRate Decimal @default(6) @db.Decimal(8,4)

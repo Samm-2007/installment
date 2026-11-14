@@ -1,5 +1,5 @@
 {
-  "name": "mehran-installments",
+  "name": "installment-payment-booklet",
   "private": true,
   "workspaces": [
     "apps/*",

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "mehran-installments",
+      "name": "installment-payment-booklet",
       "devDependencies": {
         "@playwright/test": "1.65.0",
         "@types/bun": "^1.3.0",
