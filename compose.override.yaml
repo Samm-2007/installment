@@ -1,0 +1,10 @@
+# Host port bindings for local use. `docker compose` loads this file automatically;
+# platforms that pass `-f compose.yaml` explicitly (e.g. Coolify) skip it and route
+# traffic through their own proxy instead.
+services:
+  db:
+    ports:
+      - "127.0.0.1:55432:5432"
+  web:
+    ports:
+      - "127.0.0.1:8080:80"

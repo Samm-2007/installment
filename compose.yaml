@@ -7,8 +7,6 @@ services:
       POSTGRES_USER: mehran
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: installments
-    ports:
-      - "127.0.0.1:55432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -77,8 +75,6 @@ services:
       args:
         BUN_IMAGE: ${BUN_IMAGE:-oven/bun:1.4.4}
         NGINX_IMAGE: ${NGINX_IMAGE:-nginx:alpine}
-    ports:
-      - "127.0.0.1:8080:80"
     depends_on:
       api:
         condition: service_healthy
