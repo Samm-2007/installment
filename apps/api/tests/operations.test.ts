@@ -1,0 +1,775 @@
+import { beforeAll, afterAll, describe, test, expect } from "bun:test";
+import ExcelJS from "exceljs";
+import { Decimal, addDays, addJalaliMonths, iso, today } from "@mehran/domain";
+import { app } from "../src";
+import { db } from "../src/db";
+import { dispatchSms, planReminders, sendSms } from "../src/sms";
+if (
+  new URL(process.env.DATABASE_URL!).searchParams.get("schema") !==
+  "integration_test"
+)
+  throw new Error("Use test:integration");
+const prefix = "phase2-" + crypto.randomUUID().slice(0, 8);
+let cookie = "",
+  opCookie = "",
+  memberId = "",
+  adminId = "",
+  late: any,
+  settle: any;
+const originalEnv = { ...process.env };
+async function req(
+  path: string,
+  body?: unknown,
+  auth = cookie,
+  method?: string,
+) {
+  const form = body instanceof FormData;
+  const res = await app.handle(
+    new Request("http://localhost/api" + path, {
+      method: method ?? (body === undefined ? "GET" : "POST"),
+      headers: {
+        ...(auth ? { cookie: auth } : {}),
+        ...(!form && body !== undefined
+          ? { "content-type": "application/json" }
+          : {}),
+      },
+      body: form ? body : body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+  const type = res.headers.get("content-type") ?? "";
+  return {
+    status: res.status,
+    data: type.includes("json")
+      ? ((await res.json()) as any)
+      : await res.arrayBuffer(),
+    headers: res.headers,
+  };
+}
+async function loan(overrides: any = {}) {
+  const r = await req("/loans", {
+    memberId,
+    principal: "1200000",
+    count: 3,
+    annualRate: 12,
+    interestMethod: "FLAT",
+    penaltyRate: 6,
+    penaltyMode: "SIMPLE",
+    firstDue: addJalaliMonths(today(), -1),
+    issuedOn: addJalaliMonths(today(), -2),
+    ...overrides,
+  });
+  expect(r.status, JSON.stringify(r.data)).toBe(200);
+  return (await req("/loans/" + r.data.id)).data;
+}
+async function settings(patch: any) {
+  const s = (await req("/bootstrap")).data.settings;
+  const r = await req("/settings", { ...s, ...patch }, cookie, "PUT");
+  expect(r.status, JSON.stringify(r.data)).toBe(200);
+}
+async function approve(id: string) {
+  const r = await req("/requests/" + id + "/review", { status: "APPROVED" });
+  expect(r.status, JSON.stringify(r.data)).toBe(200);
+  return r;
+}
+async function csvBatch(
+  kind: string,
+  content: string,
+  name = prefix + "-" + kind + ".csv",
+) {
+  const f = new FormData();
+  f.set("kind", kind);
+  f.set("file", new File([content], name, { type: "text/csv" }));
+  const r = await req("/imports", f);
+  expect(r.status, JSON.stringify(r.data)).toBe(200);
+  return r.data;
+}
+async function preview(batch: any, options: any = {}) {
+  const r = await req("/imports/" + batch.id + "/preview", {
+    mapping: batch.mapping,
+    mode: "SKIP",
+    reason: "ورود آزمایشی " + prefix,
+    ...options,
+  });
+  expect(r.status, JSON.stringify(r.data)).toBe(200);
+  return r.data;
+}
+beforeAll(async () => {
+  await db.settings.upsert({
+    where: { id: 1 },
+    create: { id: 1 },
+    update: {
+      waiverEnabled: true,
+      waiverMaxPercent: 100,
+      waiverApprovalRequired: true,
+      settlementEnabled: true,
+      settlementRebatePercent: 100,
+      settlementPenaltyWaiverPercent: 0,
+      settlementApprovalRequired: true,
+      smsEnabled: false,
+      annualRate: 18,
+      penaltyRate: 6,
+      penaltyMode: "SIMPLE",
+      graceDays: 0,
+    },
+  });
+  const a = await db.user.create({
+    data: {
+      name: prefix,
+      username: prefix,
+      passwordHash: await Bun.password.hash("Testing@1405!"),
+      role: "ADMIN",
+    },
+  });
+  adminId = a.id;
+  const o = await db.user.create({
+    data: {
+      name: prefix + " op",
+      username: prefix + "op",
+      passwordHash: await Bun.password.hash("Testing@1405!"),
+      role: "OPERATOR",
+    },
+  });
+  cookie = (
+    await req(
+      "/auth/login",
+      { username: a.username, password: "Testing@1405!" },
+      "",
+    )
+  ).headers
+    .get("set-cookie")!
+    .split(";")[0];
+  opCookie = (
+    await req(
+      "/auth/login",
+      { username: o.username, password: "Testing@1405!" },
+      "",
+    )
+  ).headers
+    .get("set-cookie")!
+    .split(";")[0];
+  const m = await req("/members", { fullName: prefix, phone: "09121112222" });
+  memberId = m.data.id;
+  late = await loan();
+  settle = await loan({
+    count: 12,
+    firstDue: addJalaliMonths(today(), 1),
+    principal: "1000000",
+  });
+});
+afterAll(async () => {
+  for (const key of [
+    "SMS_PROVIDER",
+    "SMS_API_KEY",
+    "SMS_SENDER",
+    "SMS_HTTP_URL",
+    "SMS_HTTP_TOKEN",
+    "S3_BUCKET",
+    "S3_ENDPOINT",
+    "S3_REGION",
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+    "S3_FORCE_PATH_STYLE",
+  ]) {
+    if (originalEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = originalEnv[key];
+  }
+  await db.settings.update({ where: { id: 1 }, data: { smsEnabled: false } });
+  await db.$disconnect();
+});
+describe("documented financial operations", () => {
+  test("a member correction requires a reason and preserves before/after", async () => {
+    expect(
+      (
+        await req(
+          "/members/" + memberId,
+          { fullName: prefix + " changed", phone: "09121112222" },
+          cookie,
+          "PATCH",
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await req(
+          "/members/" + memberId,
+          {
+            fullName: prefix + " changed",
+            phone: "09121112222",
+            reason: "اصلاح نام",
+          },
+          cookie,
+          "PATCH",
+        )
+      ).status,
+    ).toBe(200);
+    const d = await db.document.findFirstOrThrow({
+      where: { entityId: memberId, kind: "MEMBER_UPDATED" },
+      orderBy: { number: "desc" },
+    });
+    expect((d.before as any).fullName).toBe(prefix);
+    expect((d.after as any).fullName).toBe(prefix + " changed");
+  });
+  test("document and audit history reject overwrite/deletion in PostgreSQL", async () => {
+    const d = await db.document.findFirstOrThrow({
+      where: { actorId: adminId },
+    });
+    await expect(
+      Promise.resolve(
+        db.document.update({
+          where: { id: d.id },
+          data: { reason: "overwrite" },
+        }),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      Promise.resolve(db.document.delete({ where: { id: d.id } })),
+    ).rejects.toThrow();
+    const a = await db.audit.findFirstOrThrow({ where: { userId: adminId } });
+    await expect(
+      Promise.resolve(db.audit.delete({ where: { id: a.id } })),
+    ).rejects.toThrow();
+  });
+  test("independent waiver waits for approval and never counts as cash", async () => {
+    const i = late.installments[0],
+      before = (await req("/loans/" + late.id)).data;
+    expect(Number(i.penalty)).toBeGreaterThan(100);
+    const r = await req(
+      "/loans/" + late.id + "/waivers",
+      {
+        effectiveOn: today(),
+        installmentIds: [i.id],
+        amount: "100",
+        reason: "بخشودگی آزمایشی",
+        idempotencyKey: prefix + "waive",
+      },
+      opCookie,
+    );
+    expect(r.status).toBe(200);
+    expect(r.data.applied).toBe(false);
+    expect((await req("/loans/" + late.id)).data.penalty).toBe(before.penalty);
+    await approve(r.data.request.id);
+    const after = (await req("/loans/" + late.id)).data;
+    expect(new Decimal(before.penalty).minus(after.penalty).toFixed(0)).toBe(
+      "100",
+    );
+    expect(after.paidPenalty).toBe("0");
+    expect(after.waivedPenalty).toBe("100");
+    await req("/adjustments/" + after.adjustments[0].id + "/reverse", {
+      reason: "برگشت بخشودگی آزمایشی",
+    });
+    expect((await req("/loans/" + late.id)).data.penalty).toBe(before.penalty);
+  });
+  test("moving due dates keeps original rows and realized penalties", async () => {
+    const before = (await req("/loans/" + late.id)).data,
+      newFirst = addJalaliMonths(today(), 1);
+    const r = await req("/loans/" + late.id + "/reschedule", {
+      reason: "مهلت پرداخت مستند",
+      changes: before.installments.map((i: any, n: number) => ({
+        id: i.id,
+        dueDate: addJalaliMonths(newFirst, n),
+      })),
+    });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    expect(r.data.penalty).toBe(before.penalty);
+    expect(r.data.installments[0].lateDays).toBe(0);
+    expect(
+      iso(
+        (
+          await db.installment.findUniqueOrThrow({
+            where: { id: before.installments[0].id },
+          })
+        ).dueDate,
+      ),
+    ).toBe(before.installments[0].dueDate);
+    expect(r.data.installments[0].dueDate).toBe(newFirst);
+  });
+  test("early settlement rebates future interest with an independent receipt; void reverses both", async () => {
+    const q = await req("/loans/" + settle.id + "/settlement-quote", {
+      effectiveOn: today(),
+    });
+    expect(q.status).toBe(200);
+    expect(q.data.gross).toBe("1120000");
+    expect(q.data.interestRebate).toBe("120000");
+    expect(q.data.amount).toBe("1000000");
+    const r = await req(
+      "/loans/" + settle.id + "/settlements",
+      {
+        effectiveOn: today(),
+        reason: "تسویه آزمایشی",
+        token: q.data.token,
+        method: "CASH",
+        idempotencyKey: prefix + "settlement",
+      },
+      opCookie,
+    );
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    await approve(r.data.request.id);
+    const v = (await req("/loans/" + settle.id)).data;
+    expect(v.remaining).toBe("0");
+    expect(v.paid).toBe("1000000");
+    expect(v.interestRebate).toBe("120000");
+    expect(v.payments[0].method).toBe("CASH");
+    const cancel = await req("/requests", {
+      kind: "VOID_PAYMENT",
+      targetId: v.payments[0].id,
+      reason: "برگشت تسویه آزمایشی",
+    });
+    await approve(cancel.data.id);
+    const restored = (await req("/loans/" + settle.id)).data;
+    expect(restored.remaining).toBe("1120000");
+    expect(restored.interestRebate).toBe("0");
+    expect(restored.settlements[0].voidedAt).not.toBeNull();
+  });
+  test("a settlement with only waived penalty has a documented reversal without a receipt", async () => {
+    await settings({
+      penaltyFirst: false,
+      settlementPenaltyWaiverPercent: 100,
+    });
+    try {
+      const l = await loan({
+        count: 1,
+        interestMethod: "ZERO",
+        principal: "100000",
+      });
+      const p = await req("/payments", {
+        loanId: l.id,
+        installmentIds: [l.installments[0].id],
+        amount: "100000",
+        paidOn: today(),
+        idempotencyKey: prefix + "base-only",
+      });
+      expect(p.status).toBe(200);
+      const q = (
+        await req("/loans/" + l.id + "/settlement-quote", {
+          effectiveOn: today(),
+        })
+      ).data;
+      expect(q.amount).toBe("0");
+      const r = await req("/loans/" + l.id + "/settlements", {
+        effectiveOn: today(),
+        reason: "تسویه بدون وجه",
+        token: q.token,
+        idempotencyKey: prefix + "zero-settlement",
+      });
+      expect(r.status, JSON.stringify(r.data)).toBe(200);
+      await approve(r.data.request.id);
+      const settled = (await req("/loans/" + l.id)).data;
+      expect(settled.remaining).toBe("0");
+      expect(settled.settlements[0].paymentId).toBeNull();
+      const reversed = await req(
+        "/settlements/" + settled.settlements[0].id + "/reverse",
+        { reason: "برگشت تسویه بدون وجه" },
+      );
+      expect(reversed.status, JSON.stringify(reversed.data)).toBe(200);
+      expect((await req("/loans/" + l.id)).data.remaining).toBe(q.gross);
+      expect(
+        (
+          await req("/settlements/" + settled.settlements[0].id + "/reverse", {
+            reason: "تکرار",
+          })
+        ).status,
+      ).toBe(400);
+    } finally {
+      await settings({ penaltyFirst: true, settlementPenaltyWaiverPercent: 0 });
+    }
+  });
+  test("a stale settlement quote is rejected after policy changes", async () => {
+    const l = await loan({ firstDue: addJalaliMonths(today(), 1) }),
+      q = (
+        await req("/loans/" + l.id + "/settlement-quote", {
+          effectiveOn: today(),
+        })
+      ).data;
+    await settings({ settlementRebatePercent: 50 });
+    const r = await req("/loans/" + l.id + "/settlements", {
+      effectiveOn: today(),
+      token: q.token,
+      reason: "آزمون پیش‌نمایش قدیمی",
+      idempotencyKey: prefix + "stale",
+    });
+    expect(r.status).toBe(409);
+    await settings({ settlementRebatePercent: 100 });
+  });
+  test("amendment creates a new version; original schedule is retained", async () => {
+    const l = await loan(),
+      r = await req("/loans/" + l.id + "/amend", {
+        principal: "900000",
+        annualRate: 0,
+        interestMethod: "ZERO",
+        count: 6,
+        firstDue: today(),
+        issuedOn: addJalaliMonths(today(), -1),
+        reason: "اصلاح قرارداد اولیه",
+      });
+    expect(r.status, JSON.stringify(r.data)).toBe(200);
+    const next = (await req("/loans/" + l.id)).data;
+    expect(next.revision).toBe(2);
+    expect(next.installments).toHaveLength(6);
+    expect(next.historicalInstallments).toHaveLength(3);
+    expect(next.revisions).toHaveLength(2);
+    const p = await req("/payments", {
+      loanId: l.id,
+      installmentIds: [next.installments[0].id],
+      paidOn: today(),
+      amount: "1000",
+      method: "POS",
+      idempotencyKey: prefix + "amended-pay",
+    });
+    expect(p.status).toBe(200);
+    expect(
+      (
+        await req("/loans/" + l.id + "/amend", {
+          principal: "500000",
+          count: 2,
+          firstDue: today(),
+          reason: "بدون برگشت دریافت",
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await req(
+          "/payments/" + p.data.id + "/metadata",
+          {
+            method: "CARD_TRANSFER",
+            reference: "UPDATED",
+            note: "توضیح جدید",
+            reason: "اصلاح نوع دریافت",
+          },
+          cookie,
+          "PATCH",
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await db.document.findFirstOrThrow({
+          where: { kind: "PAYMENT_METADATA_CORRECTED", entityId: p.data.id },
+        })
+      ).before,
+    ).toBeTruthy();
+  });
+  test("follow-up correction inserts a new record and preserves the original", async () => {
+    const f = await req(
+      "/loans/" + late.id + "/follow-ups",
+      {
+        contactType: "CALL",
+        outcome: "PROMISE",
+        note: "وعده اول",
+        promisedOn: today(),
+        promisedAmount: "50000",
+        nextOn: addDays(today(), 1),
+        status: "OPEN",
+      },
+      opCookie,
+    );
+    expect(f.status).toBe(200);
+    const second = await req(
+      "/loans/" + late.id + "/follow-ups",
+      {
+        contactType: "CALL",
+        outcome: "CONTACTED",
+        note: "پیگیری انجام شد",
+        status: "DONE",
+        replacesId: f.data.id,
+        changeReason: "ثبت نتیجه نهایی",
+      },
+      opCookie,
+    );
+    expect(second.status).toBe(200);
+    expect(
+      (await db.followUp.findUniqueOrThrow({ where: { id: f.data.id } })).note,
+    ).toBe("وعده اول");
+    await expect(
+      Promise.resolve(
+        db.followUp.update({
+          where: { id: f.data.id },
+          data: { note: "rewrite" },
+        }),
+      ),
+    ).rejects.toThrow();
+  });
+});
+describe("Excel/CSV import", () => {
+  test("preview rolls back provisional records; erroneous files cannot partially commit", async () => {
+    const phone =
+      "0918" + String(Math.floor(Math.random() * 10000000)).padStart(7, "0");
+    const batch = await csvBatch(
+      "MEMBERS",
+      `نام و نام خانوادگی,شماره همراه\n${prefix} valid,${phone}\n${prefix} invalid,123`,
+    );
+    const p = await preview(batch);
+    expect(p.preview.errors).toBe(1);
+    expect(
+      await db.member.count({ where: { fullName: prefix + " valid" } }),
+    ).toBe(0);
+    expect((await req("/imports/" + batch.id + "/commit", {})).status).toBe(
+      400,
+    );
+  });
+  test("reads a real xlsx, maps columns, preserves the source and is idempotent", async () => {
+    const wb = new ExcelJS.Workbook();
+    const sh = wb.addWorksheet("data");
+    sh.addRow(["نام و نام خانوادگی", "شماره همراه", "شناسه قبلی فرد"]);
+    sh.addRow([
+      prefix + " imported",
+      "091" + String(Math.floor(Math.random() * 100000000)).padStart(8, "0"),
+      prefix + "member",
+    ]);
+    const f = new FormData();
+    f.set("kind", "MEMBERS");
+    f.set(
+      "file",
+      new File([(await wb.xlsx.writeBuffer()) as any], prefix + ".xlsx"),
+    );
+    const batch = (await req("/imports", f)).data;
+    const p = await preview(batch);
+    expect(p.preview.errors, JSON.stringify(p.preview)).toBe(0);
+    expect(p.preview.created).toBe(1);
+    expect((await req("/imports/" + batch.id + "/commit", {})).status).toBe(
+      200,
+    );
+    expect(
+      (await req("/imports/" + batch.id + "/commit", {})).data.status,
+    ).toBe("COMMITTED");
+    expect(
+      await db.member.count({ where: { externalId: prefix + "member" } }),
+    ).toBe(1);
+    const source = await req("/imports/" + batch.id + "/source");
+    expect(source.status).toBe(200);
+    expect(new Uint8Array(source.data).byteLength).toBeGreaterThan(100);
+  });
+  test("imports historical loans and exact schedules without discarding generated versions", async () => {
+    const key = prefix + "loan",
+      first = addJalaliMonths(today(), -2),
+      issue = addDays(first, -10);
+    const b = await csvBatch(
+      "LOANS",
+      `شماره قبلی وام,کد ملی یا همراه فرد,مبلغ وام ریال,تعداد اقساط,تاریخ صدور,اولین سررسید,روش سود\n${key},${prefix}member,300000,3,${issue},${first},ZERO`,
+    );
+    const p = await preview(b);
+    expect(p.preview.errors, JSON.stringify(p.preview)).toBe(0);
+    expect((await req("/imports/" + b.id + "/commit", {})).status).toBe(200);
+    const sch = await csvBatch(
+      "INSTALLMENTS",
+      `شماره قبلی یا فعلی وام,ردیف قسط,سررسید,مبلغ قسط ریال,سهم اصل ریال,سهم سود ریال\n${key},1,${first},150000,100000,50000\n${key},2,${addJalaliMonths(first, 1)},150000,100000,50000\n${key},3,${addJalaliMonths(first, 2)},150000,100000,50000`,
+    );
+    const sp = await preview(sch);
+    expect(sp.preview.errors, JSON.stringify(sp.preview)).toBe(0);
+    expect((await req("/imports/" + sch.id + "/commit", {})).status).toBe(200);
+    const l = await db.loan.findUniqueOrThrow({ where: { externalId: key } }),
+      view = (await req("/loans/" + l.id)).data;
+    expect(view.interestMethod).toBe("CUSTOM");
+    expect(view.total).toBe("450000");
+    expect(view.historicalInstallments).toHaveLength(3);
+  });
+  test("imports receipts chronologically, records receipt method and avoids historical SMS", async () => {
+    const key = prefix + "loan",
+      l = await db.loan.findUniqueOrThrow({ where: { externalId: key } }),
+      first = addJalaliMonths(today(), -2);
+    const b = await csvBatch(
+      "PAYMENTS",
+      `شناسه قبلی دریافت,شماره قبلی یا فعلی وام,شماره اقساط,تاریخ پرداخت,مبلغ دریافت ریال,نوع دریافت\n${prefix}p2,${key},1,${addDays(first, 2)},10000,CASH\n${prefix}p1,${key},1,${first},10000,CARD_TRANSFER`,
+    );
+    const p = await preview(b);
+    expect(p.preview.errors, JSON.stringify(p.preview)).toBe(0);
+    expect((await req("/imports/" + b.id + "/commit", {})).status).toBe(200);
+    const payments = await db.payment.findMany({ where: { loanId: l.id } });
+    expect(payments).toHaveLength(2);
+    expect(payments.map((x) => x.method).sort()).toEqual([
+      "CARD_TRANSFER",
+      "CASH",
+    ]);
+    expect(await db.smsMessage.count({ where: { loanId: l.id } })).toBe(0);
+  });
+});
+describe("object storage and reminders", () => {
+  test("S3 configuration is optional and no credentials are returned", async () => {
+    delete process.env.S3_BUCKET;
+    expect((await req("/services")).data.storage.configured).toBe(false);
+    const f = new FormData();
+    f.set("entityType", "MEMBER");
+    f.set("entityId", memberId);
+    f.set(
+      "file",
+      new File(["%PDF-1.7 test"], "evidence.pdf", { type: "application/pdf" }),
+    );
+    expect((await req("/attachments", f)).status).toBe(503);
+  });
+  test("uploads/downloads using the native S3 protocol and retains archived objects", async () => {
+    const objects = new Map<string, { body: Uint8Array; type: string }>(),
+      calls: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(r) {
+        const key = new URL(r.url).pathname;
+        calls.push(r.method);
+        if (r.method === "PUT") {
+          objects.set(key, {
+            body: new Uint8Array(await r.arrayBuffer()),
+            type: r.headers.get("content-type") ?? "application/octet-stream",
+          });
+          return new Response("", { headers: { ETag: '"fixture-etag"' } });
+        }
+        const o = objects.get(key);
+        if (!o) return new Response("missing", { status: 404 });
+        return new Response(
+          r.method === "HEAD" ? null : new Uint8Array(o.body).buffer,
+          {
+            headers: {
+              "Content-Type": o.type,
+              "Content-Length": String(o.body.length),
+              ETag: '"fixture-etag"',
+              "Last-Modified": new Date().toUTCString(),
+            },
+          },
+        );
+      },
+    });
+    Object.assign(process.env, {
+      S3_ENDPOINT: `http://127.0.0.1:${server.port}`,
+      S3_BUCKET: "test-bucket",
+      S3_REGION: "us-east-1",
+      S3_ACCESS_KEY_ID: "fixture-key",
+      S3_SECRET_ACCESS_KEY: "fixture-secret",
+      S3_FORCE_PATH_STYLE: "true",
+    });
+    try {
+      const f = new FormData();
+      f.set("entityType", "MEMBER");
+      f.set("entityId", memberId);
+      f.set(
+        "file",
+        new File(["%PDF-1.7 test evidence"], "evidence.pdf", {
+          type: "application/pdf",
+        }),
+      );
+      const r = await req("/attachments", f);
+      expect(r.status, JSON.stringify(r.data)).toBe(200);
+      expect(r.data.status).toBe("READY");
+      expect(
+        (await req("/attachments/" + r.data.id + "/download")).status,
+      ).toBe(200);
+      expect(
+        (
+          await req("/attachments/" + r.data.id + "/archive", {
+            reason: "مدرک جایگزین شد",
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (await req("/attachments/" + r.data.id + "/download")).status,
+      ).toBe(200);
+      expect(objects.size).toBe(1);
+      expect(calls).not.toContain("DELETE");
+      expect(JSON.stringify((await req("/services")).data)).not.toContain(
+        "fixture-secret",
+      );
+    } finally {
+      server.stop(true);
+      delete process.env.S3_BUCKET;
+    }
+  });
+  test("disabled SMS does not queue real sends; log mode is explicitly simulated", async () => {
+    delete process.env.SMS_API_KEY;
+    process.env.SMS_PROVIDER = "disabled";
+    const l = await loan();
+    expect(
+      (
+        await req("/loans/" + l.id + "/reminders", {
+          installmentId: l.installments[0].id,
+          reason: "یادآوری",
+          idempotencyKey: prefix + "sms-disabled",
+        })
+      ).status,
+    ).toBe(400);
+    process.env.SMS_PROVIDER = "log";
+    await settings({ smsEnabled: true, smsHour: 0, smsOverdueEveryDays: 1 });
+    const r = await req("/loans/" + l.id + "/reminders", {
+      installmentId: l.installments[0].id,
+      reason: "یادآوری آزمایشی",
+      idempotencyKey: prefix + "sms",
+    });
+    expect(r.status).toBe(200);
+    await dispatchSms();
+    const message = await db.smsMessage.findUniqueOrThrow({
+      where: { id: r.data.id },
+      include: { deliveries: true },
+    });
+    expect(message.status).toBe("SIMULATED");
+    expect(message.deliveries).toHaveLength(1);
+    await dispatchSms();
+    expect(
+      (await db.smsMessage.findUniqueOrThrow({ where: { id: r.data.id } }))
+        .attempts,
+    ).toBe(1);
+    await planReminders();
+    const total = await db.smsMessage.count();
+    await planReminders();
+    expect(await db.smsMessage.count()).toBe(total);
+  });
+  test("voiding a receipt cancels its queued confirmation with a document", async () => {
+    process.env.SMS_PROVIDER = "log";
+    await settings({ smsEnabled: true, smsPaymentConfirmation: true });
+    const l = await loan({
+      count: 1,
+      interestMethod: "ZERO",
+      firstDue: addJalaliMonths(today(), 1),
+    });
+    const p = await req("/payments", {
+      loanId: l.id,
+      installmentIds: [l.installments[0].id],
+      amount: "10000",
+      paidOn: today(),
+      idempotencyKey: prefix + "sms-receipt",
+    });
+    expect(p.status).toBe(200);
+    const message = await db.smsMessage.findUniqueOrThrow({
+      where: { idempotencyKey: "payment:" + p.data.id },
+    });
+    expect(message.status).toBe("QUEUED");
+    const r = await req("/requests", {
+      kind: "VOID_PAYMENT",
+      targetId: p.data.id,
+      reason: "برگشت پیش از ارسال پیامک",
+    });
+    await approve(r.data.id);
+    expect(
+      (await db.smsMessage.findUniqueOrThrow({ where: { id: message.id } }))
+        .status,
+    ).toBe("CANCELLED");
+    expect(
+      await db.document.count({
+        where: { kind: "SMS_CANCELLED", entityId: message.id },
+      }),
+    ).toBe(1);
+  });
+  test("HTTP adapter can be configured without exposing its token", async () => {
+    let called = false;
+    const server = Bun.serve({
+      port: 0,
+      async fetch(r) {
+        const b = (await r.json()) as any;
+        called =
+          r.headers.get("authorization") === "Bearer test-token" &&
+          b.to === "09120000000" &&
+          b.idempotencyKey === "test-id";
+        return Response.json({ id: "provider-fixture-id" });
+      },
+    });
+    process.env.SMS_PROVIDER = "http";
+    process.env.SMS_HTTP_URL = `http://127.0.0.1:${server.port}`;
+    process.env.SMS_HTTP_TOKEN = "test-token";
+    try {
+      const result = await sendSms({
+        id: "test-id",
+        phone: "09120000000",
+        text: "fixture",
+      });
+      expect(result.status).toBe("SENT");
+      expect(called).toBe(true);
+    } finally {
+      server.stop(true);
+    }
+  });
+});

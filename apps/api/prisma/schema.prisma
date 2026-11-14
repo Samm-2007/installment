@@ -1,0 +1,338 @@
+generator client {
+  provider = "prisma-client"
+  output = "../src/generated/prisma"
+  moduleFormat = "esm"
+  binaryTargets = ["native", "debian-openssl-3.0.x", "linux-arm64-openssl-3.0.x"]
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+model User {
+  id String @id @default(cuid())
+  name String
+  username String @unique
+  passwordHash String
+  role String @default("OPERATOR")
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  sessions Session[]
+  payments Payment[]
+  requests Approval[] @relation("Requester")
+  reviews Approval[] @relation("Reviewer")
+}
+model Session {
+  id String @id
+  userId String
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+  expiresAt DateTime
+}
+model Settings {
+  id Int @id @default(1)
+  organization String @default("دفترچه اقساط مهران")
+  annualRate Decimal @default(18) @db.Decimal(8,4)
+  interestMethod String @default("ANNUITY")
+  penaltyRate Decimal @default(6) @db.Decimal(8,4)
+  penaltyMode String @default("COMPOUND")
+  graceDays Int @default(0)
+  defaultCount Int @default(18)
+  overdueDays Int @default(30)
+  doubtfulDays Int @default(90)
+  penaltyFirst Boolean @default(true)
+  allowPenaltyOverride Boolean @default(false)
+  receiptNote String @default("این رسید بابت دریافت وجه اقساط صادر شده است.")
+  waiverEnabled Boolean @default(true)
+  waiverMaxPercent Decimal @default(100) @db.Decimal(8,4)
+  waiverApprovalRequired Boolean @default(true)
+  settlementEnabled Boolean @default(true)
+  settlementRebatePercent Decimal @default(100) @db.Decimal(8,4)
+  settlementPenaltyWaiverPercent Decimal @default(0) @db.Decimal(8,4)
+  settlementApprovalRequired Boolean @default(true)
+  smsEnabled Boolean @default(false)
+  smsBeforeDays Int @default(3)
+  smsOverdueEveryDays Int @default(7)
+  smsHour Int @default(9)
+  smsPaymentConfirmation Boolean @default(true)
+  smsReminderTemplate String @default("{name} عزیز، قسط {installment} وام {loan} به مبلغ {amount} ریال در تاریخ {dueDate} سررسید می‌شود. {organization}")
+  smsOverdueTemplate String @default("{name} عزیز، مانده قسط {installment} وام {loan} با دیرکرد {amount} ریال است. لطفاً برای پرداخت اقدام کنید. {organization}")
+  smsPaymentTemplate String @default("{name} عزیز، دریافت {amount} ریال بابت وام {loan} با رسید {receipt} ثبت شد. {organization}")
+  updatedAt DateTime @updatedAt
+}
+model Member {
+  id String @id @default(cuid())
+  fullName String
+  nationalId String? @unique
+  externalId String? @unique
+  phone String
+  address String @default("")
+  guarantor String @default("")
+  notes String @default("")
+  createdAt DateTime @default(now())
+  deletedAt DateTime?
+  loans Loan[]
+}
+model Loan {
+  id String @id @default(cuid())
+  number Int @unique @default(autoincrement())
+  externalId String? @unique
+  issuedOn DateTime? @db.Date
+  revision Int @default(1)
+  memberId String
+  member Member @relation(fields:[memberId], references:[id])
+  principal Decimal @db.Decimal(20,0)
+  annualRate Decimal @db.Decimal(8,4)
+  interestMethod String
+  penaltyRate Decimal @db.Decimal(8,4)
+  penaltyMode String
+  graceDays Int
+  count Int
+  firstDue DateTime @db.Date
+  notes String @default("")
+  formulaVersion String @default("1")
+  createdAt DateTime @default(now())
+  deletedAt DateTime?
+  installments Installment[]
+  payments Payment[]
+  adjustments FinancialAdjustment[]
+  dueChanges DueDateChange[]
+  revisions LoanRevision[]
+  settlements Settlement[]
+  followUps FollowUp[]
+}
+model Installment {
+  id String @id @default(cuid())
+  loanId String
+  loan Loan @relation(fields:[loanId], references:[id])
+  index Int
+  revision Int @default(1)
+  dueDate DateTime @db.Date
+  principal Decimal @db.Decimal(20,0)
+  interest Decimal @db.Decimal(20,0)
+  amount Decimal @db.Decimal(20,0)
+  allocations Allocation[]
+  adjustments FinancialAdjustment[]
+  dueChanges DueDateChange[]
+  @@unique([loanId,revision,index])
+}
+model Payment {
+  id String @id @default(cuid())
+  receipt Int @unique @default(autoincrement())
+  loanId String
+  loan Loan @relation(fields:[loanId], references:[id])
+  userId String
+  user User @relation(fields:[userId], references:[id])
+  paidOn DateTime @db.Date
+  amount Decimal @db.Decimal(20,0)
+  reference String @default("")
+  method String @default("BANK_TRANSFER")
+  externalId String? @unique
+  note String @default("")
+  idempotencyKey String @unique
+  createdAt DateTime @default(now())
+  voidedAt DateTime?
+  allocations Allocation[]
+}
+model Allocation {
+  id String @id @default(cuid())
+  paymentId String
+  payment Payment @relation(fields:[paymentId], references:[id])
+  installmentId String
+  installment Installment @relation(fields:[installmentId], references:[id])
+  base Decimal @db.Decimal(20,0)
+  penalty Decimal @db.Decimal(20,0)
+  adjustment Decimal @default(0) @db.Decimal(20,0)
+  overrideDays Int?
+}
+model Approval {
+  id String @id @default(cuid())
+  kind String
+  targetId String
+  targetLabel String
+  reason String
+  payload Json @default("{}")
+  status String @default("PENDING")
+  requesterId String
+  requester User @relation("Requester", fields:[requesterId], references:[id])
+  reviewerId String?
+  reviewer User? @relation("Reviewer", fields:[reviewerId], references:[id])
+  reviewNote String @default("")
+  reviewedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([status,kind,targetId])
+}
+model Audit {
+  id String @id @default(cuid())
+  userId String
+  action String
+  targetId String
+  details Json
+  createdAt DateTime @default(now())
+}
+model Document {
+  id String @id @default(cuid())
+  number Int @unique @default(autoincrement())
+  kind String
+  entityType String
+  entityId String
+  loanId String?
+  memberId String?
+  actorId String
+  actorName String
+  reason String @default("")
+  before Json?
+  after Json?
+  details Json
+  createdAt DateTime @default(now())
+  @@index([loanId,createdAt])
+  @@index([entityType,entityId])
+}
+model LoanRevision {
+  id String @id @default(cuid())
+  loanId String
+  loan Loan @relation(fields:[loanId],references:[id])
+  revision Int
+  actorId String
+  reason String
+  before Json
+  after Json
+  createdAt DateTime @default(now())
+  @@unique([loanId,revision])
+}
+model DueDateChange {
+  id String @id @default(cuid())
+  loanId String
+  loan Loan @relation(fields:[loanId],references:[id])
+  installmentId String
+  installment Installment @relation(fields:[installmentId],references:[id])
+  fromDate DateTime @db.Date
+  toDate DateTime @db.Date
+  effectiveOn DateTime @db.Date
+  actorId String
+  reason String
+  createdAt DateTime @default(now())
+  @@index([loanId,effectiveOn])
+}
+model FinancialAdjustment {
+  id String @id @default(cuid())
+  loanId String
+  loan Loan @relation(fields:[loanId],references:[id])
+  installmentId String
+  installment Installment @relation(fields:[installmentId],references:[id])
+  kind String
+  amount Decimal @db.Decimal(20,0)
+  effectiveOn DateTime @db.Date
+  reason String
+  actorId String
+  settlementId String?
+  settlement Settlement? @relation(fields:[settlementId],references:[id])
+  idempotencyKey String @unique
+  voidedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([loanId,effectiveOn])
+}
+model Settlement {
+  id String @id @default(cuid())
+  loanId String
+  loan Loan @relation(fields:[loanId],references:[id])
+  paymentId String? @unique
+  effectiveOn DateTime @db.Date
+  gross Decimal @db.Decimal(20,0)
+  interestRebate Decimal @db.Decimal(20,0)
+  penaltyWaiver Decimal @db.Decimal(20,0)
+  amount Decimal @db.Decimal(20,0)
+  policy Json
+  actorId String
+  reason String
+  voidedAt DateTime?
+  createdAt DateTime @default(now())
+  adjustments FinancialAdjustment[]
+}
+model Attachment {
+  id String @id @default(cuid())
+  entityType String
+  entityId String
+  loanId String?
+  memberId String?
+  filename String
+  contentType String
+  size Int
+  sha256 String
+  objectKey String @unique
+  bucket String
+  status String @default("UPLOADING")
+  actorId String
+  actorName String
+  description String @default("")
+  failure String @default("")
+  archivedAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([entityType,entityId])
+}
+model FollowUp {
+  id String @id @default(cuid())
+  loanId String
+  loan Loan @relation(fields:[loanId],references:[id])
+  actorId String
+  actorName String
+  contactType String
+  outcome String
+  note String
+  promisedOn DateTime? @db.Date
+  promisedAmount Decimal? @db.Decimal(20,0)
+  nextOn DateTime? @db.Date
+  status String @default("OPEN")
+  replacesId String? @unique
+  changeReason String @default("")
+  createdAt DateTime @default(now())
+  @@index([loanId,createdAt])
+}
+model SmsMessage {
+  id String @id @default(cuid())
+  memberId String
+  loanId String?
+  installmentId String?
+  phone String
+  kind String
+  text String
+  status String @default("QUEUED")
+  provider String
+  providerId String?
+  idempotencyKey String @unique
+  actorId String
+  attempts Int @default(0)
+  availableAt DateTime @default(now())
+  lastError String @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deliveries SmsAttempt[]
+  @@index([status,availableAt])
+}
+model SmsAttempt {
+  id String @id @default(cuid())
+  messageId String
+  message SmsMessage @relation(fields:[messageId],references:[id])
+  status String
+  providerId String?
+  detail String
+  createdAt DateTime @default(now())
+}
+model ImportBatch {
+  id String @id @default(cuid())
+  kind String
+  filename String
+  checksum String
+  sourceBytes Bytes
+  rows Json
+  mapping Json @default("{}")
+  mode String @default("SKIP")
+  status String @default("DRAFT")
+  preview Json @default("{}")
+  result Json @default("{}")
+  previewDocumentNumber Int?
+  actorId String
+  actorName String
+  reason String @default("")
+  createdAt DateTime @default(now())
+  committedAt DateTime?
+  @@unique([kind,checksum])
+}

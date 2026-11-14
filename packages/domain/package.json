@@ -1,0 +1,14 @@
+{
+  "name": "@mehran/domain",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "decimal.js": "^10.6.0",
+    "jalaali-js": "^1.2.8"
+  },
+  "devDependencies": {
+    "@types/jalaali-js": "^1.2.0"
+  }
+}

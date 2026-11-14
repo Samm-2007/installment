@@ -1,0 +1,8 @@
+.env
+node_modules/
+dist/
+*.log
+artifacts/
+.DS_Store
+apps/api/src/generated/
+backups/
