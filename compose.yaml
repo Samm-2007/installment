@@ -2,6 +2,7 @@ name: mehran-installments
 services:
   db:
     image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    restart: unless-stopped
     environment:
       POSTGRES_USER: mehran
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -17,6 +18,7 @@ services:
       retries: 30
   api:
     image: mehran-installments-api:latest
+    restart: unless-stopped
     build:
       context: .
       target: api
@@ -30,7 +32,7 @@ services:
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080,http://127.0.0.1:8080}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       SEED_DEMO: ${SEED_DEMO:-false}
-      SECURE_COOKIE: "false"
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
       S3_ENDPOINT: ${S3_ENDPOINT:-}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_BUCKET: ${S3_BUCKET:-}
@@ -68,6 +70,7 @@ services:
         condition: service_healthy
   web:
     image: mehran-installments-web:latest
+    restart: unless-stopped
     build:
       context: .
       target: web
