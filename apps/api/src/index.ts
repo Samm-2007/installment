@@ -126,7 +126,7 @@ const app = new Elysia({ serve: { maxRequestBodySize: 25 * 1024 * 1024 } })
       data: {
         id: hash(token),
         userId: user!.id,
-        expiresAt: new Date(Date.now() + 86400000),
+        expiresAt: new Date(Date.now() + 8 * 3600000),
       },
     });
     cookie.session.set({
@@ -135,7 +135,6 @@ const app = new Elysia({ serve: { maxRequestBodySize: 25 * 1024 * 1024 } })
       sameSite: "strict",
       secure: process.env.SECURE_COOKIE === "true",
       path: "/",
-      maxAge: 86400,
     });
     return publicUser(user!);
   })

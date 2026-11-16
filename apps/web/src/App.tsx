@@ -101,10 +101,9 @@ export default function App() {
     setData(d);
   };
   useEffect(() => {
-    void refresh()
-      .catch((e) => {
-        if (e.message !== "برای ادامه وارد شوید") setLoginError(e.message);
-      })
+    // پنل مالی: در هر بار ورود به صفحه، نشست قبلی باطل می‌شود و رمز دوباره لازم است.
+    void api("/auth/logout")
+      .catch(() => undefined)
       .finally(() => setLoading(false));
     const change = () => setRoute(location.hash.slice(1) || "dashboard");
     window.addEventListener("hashchange", change);

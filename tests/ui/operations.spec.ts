@@ -2,6 +2,15 @@ import { test, expect, type Page } from "@playwright/test";
 import { addJalaliMonths, today, toJalali } from "../../packages/domain/src";
 import { spawnSync } from "node:child_process";
 
+async function relogin(page: Page) {
+  await page.getByLabel("نام کاربری").fill("admin");
+  await page
+    .getByLabel("رمز عبور")
+    .fill(process.env.ADMIN_PASSWORD ?? "Mehran@1405");
+  await page.getByRole("button", { name: "ورود به دفترچه اقساط" }).click();
+}
+
+
 let fixtureName = "";
 test.afterEach(() => {
   if (!fixtureName) return;
@@ -144,6 +153,7 @@ test("imports, financial documents, rescheduling and collections", async ({
   const late = await lateResponse.json();
   await page.goto("/#loans/" + late.id);
   await page.reload();
+  await relogin(page);
   await page
     .getByRole("button", { name: "بخشودگی دیرکرد", exact: true })
     .click();
@@ -237,6 +247,7 @@ test("imports, financial documents, rescheduling and collections", async ({
   });
   expect(cancel.ok()).toBeTruthy();
   await page.reload();
+  await relogin(page);
   await approve(page, reverseReason);
   const amendment = await page.request.post(
     "/api/loans/" + future.id + "/amend",
@@ -255,6 +266,7 @@ test("imports, financial documents, rescheduling and collections", async ({
   expect(amendment.ok()).toBeTruthy();
   await page.goto("/#loans/" + future.id);
   await page.reload();
+  await relogin(page);
   await page.getByRole("button", { name: /سوابق دریافت/ }).click();
   await page
     .getByRole("table")

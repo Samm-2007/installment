@@ -1,7 +1,16 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { today, toJalali } from "../../packages/domain/src";
 import { mkdir } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+
+async function relogin(page: Page) {
+  await page.getByLabel("نام کاربری").fill("admin");
+  await page
+    .getByLabel("رمز عبور")
+    .fill(process.env.ADMIN_PASSWORD ?? "Mehran@1405");
+  await page.getByRole("button", { name: "ورود به دفترچه اقساط" }).click();
+}
+
 
 let fixtureName = "";
 test.afterEach(() => {
@@ -144,6 +153,7 @@ test("complete installment-book workflow on the Docker stack", async ({
     .click();
   await expect(page.getByRole("status")).toHaveText(/نتیجه بررسی ثبت شد/);
   await page.goto(bookURL);
+  await relogin(page);
   await expect(
     page.getByRole("table").getByText("پرداخت ناقص", { exact: true }),
   ).toHaveCount(1);
