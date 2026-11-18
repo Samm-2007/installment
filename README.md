@@ -171,10 +171,10 @@ SMS_SENDER=your-sender
 
 ## اتصال از راه دور به PostgreSQL
 
-در `compose.yaml` پورت دیتابیس روی سرور منتشر می‌شود (پیش‌فرض `0.0.0.0:55432`). مقدارها با `DB_PUBLIC_BIND` و `DB_PUBLIC_PORT` در `.env` قابل تغییرند؛ با `DB_PUBLIC_BIND=127.0.0.1` دسترسی از بیرون بسته می‌شود.
+در `compose.yaml` پورت دیتابیس روی سرور منتشر می‌شود. متغیر `DB_PUBLIC_PORT` **اجباری** است و پیش‌فرض ثابت ندارد (یک پورت آزاد روی سرور انتخاب کنید). `DB_PUBLIC_BIND` به‌صورت پیش‌فرض `0.0.0.0` است؛ با `127.0.0.1` دسترسی از بیرون بسته می‌شود.
 
 - Host: آی‌پی/دامنه سرور
-- Port: `55432`
+- Port: مقدار `DB_PUBLIC_PORT`
 - Database: `installments`
 - User: `mehran`
 - Password: مقدار `POSTGRES_PASSWORD`
