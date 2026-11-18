@@ -7,6 +7,12 @@ services:
       POSTGRES_USER: mehran
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: installments
+    # Public Postgres port for remote admin access (DBeaver, psql, ...).
+    # Host binding is configurable: DB_PUBLIC_BIND=0.0.0.0 exposes it to the internet,
+    # 127.0.0.1 keeps it local-only. Always use a strong POSTGRES_PASSWORD and
+    # restrict port DB_PUBLIC_PORT in the server firewall to trusted IPs.
+    ports:
+      - "${DB_PUBLIC_BIND:-0.0.0.0}:${DB_PUBLIC_PORT:-55432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
