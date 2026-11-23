@@ -140,10 +140,10 @@ export function OperationalSettings({
         {
           "{name}، {loan}، {installment}، {amount}، {dueDate}، {lateDays}، {receipt}، {organization}"
         }
-        . بدون مشخصات سرویس، ارسال واقعی انجام نمی‌شود.
+        . برای ارسال در روز سررسید، تعداد روز پیش از سررسید را صفر بگذارید. بدون مشخصات سرویس، ارسال واقعی انجام نمی‌شود.
       </p>
       <TextArea
-        label="متن یادآوری پیش از سررسید"
+        label="متن یادآوری سررسید"
         value={form.smsReminderTemplate}
         onChange={(v) => update("smsReminderTemplate", v)}
       />

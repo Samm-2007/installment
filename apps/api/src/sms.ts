@@ -18,9 +18,7 @@ export function smsStatus() {
     provider,
     configured:
       provider === "log" ||
-      (provider === "kavenegar" &&
-        !!process.env.SMS_API_KEY &&
-        !!process.env.SMS_SENDER) ||
+      (provider === "kavenegar" && !!process.env.SMS_API_KEY?.trim()) ||
       (provider === "http" && !!process.env.SMS_HTTP_URL),
     simulation: provider === "log",
   };
@@ -229,13 +227,15 @@ export async function sendSms(m: {
   try {
     if (config.provider === "kavenegar") {
       const r = await fetch(
-        `https://api.kavenegar.com/v1/${encodeURIComponent(process.env.SMS_API_KEY!)}/sms/send.json`,
+        `https://api.kavenegar.com/v1/${encodeURIComponent(process.env.SMS_API_KEY!.trim())}/sms/send.json`,
         {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({
             receptor: m.phone,
-            sender: process.env.SMS_SENDER!,
+            ...(process.env.SMS_SENDER?.trim()
+              ? { sender: process.env.SMS_SENDER.trim() }
+              : {}),
             message: m.text,
           }),
           signal: AbortSignal.timeout(15000),
