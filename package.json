@@ -15,7 +15,7 @@
     "test": "bun test packages/domain",
     "check": "bunx tsc --noEmit -p apps/api && bunx tsc --noEmit -p apps/web",
     "build": "bun run --cwd apps/web build",
-    "test:sms": "bun test apps/api/tests/sms.test.ts",
+    "test:sms": "bun test apps/api/tests/sms.test.ts apps/api/tests/sms-schedule.test.ts",
     "test:integration": "bun run scripts/test-integration.ts",
     "docker:up": "bun run scripts/docker-up.ts",
     "test:ui": "playwright test"

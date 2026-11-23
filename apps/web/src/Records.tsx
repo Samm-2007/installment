@@ -68,6 +68,11 @@ const fieldLabels: Record<string, string> = {
   smsBeforeDays: "روزهای یادآوری پیش از سررسید",
   smsOverdueEveryDays: "فاصله یادآوری دیرکرد",
   smsHour: "ساعت یادآوری",
+  smsMinute: "دقیقه یادآوری",
+  smsReminderDays: "روزهای یادآوری پیش از سررسید",
+  smsOverdueDays: "روزهای ارسال پس از سررسید",
+  smsOverdueMode: "روش زمان‌بندی دیرکرد",
+  smsMaxReminders: "سقف یادآوری خودکار هر قسط",
   smsPaymentConfirmation: "پیامک تأیید دریافت",
 };
 function summary(v: any) {

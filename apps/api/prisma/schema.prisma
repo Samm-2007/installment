@@ -51,9 +51,14 @@ model Settings {
   smsEnabled Boolean @default(false)
   smsBeforeDays Int @default(0)
   smsOverdueEveryDays Int @default(7)
+  smsReminderDays Int[] @default([0])
+  smsOverdueDays Int[] @default([1, 2, 3])
+  smsOverdueMode String @default("DAYS")
+  smsMaxReminders Int @default(0)
+  smsMinute Int @default(0)
   smsHour Int @default(9)
   smsPaymentConfirmation Boolean @default(true)
-  smsReminderTemplate String @default("مشتری گرامی صندوق قرض الحسنه مادر، قسط شماره {installment} شما سررسید شده است. لطفاً در اسرع وقت نسبت به پرداخت آن اقدام فرمایید.")
+  smsReminderTemplate String @default("مشتری گرامی صندوق قرض الحسنه مادر، قسط شماره {installment} شما در تاریخ {dueDate} {dueStatus}. لطفاً در اسرع وقت نسبت به پرداخت آن اقدام فرمایید.")
   smsOverdueTemplate String @default("مشتری گرامی صندوق قرض الحسنه مادر، قسط شماره {installment} شما سررسید شده است. لطفاً در اسرع وقت نسبت به پرداخت آن اقدام فرمایید.")
   smsPaymentTemplate String @default("{name} عزیز، دریافت {amount} ریال بابت وام {loan} با رسید {receipt} ثبت شد. {organization}")
   updatedAt DateTime @updatedAt
@@ -306,6 +311,7 @@ model SmsMessage {
   updatedAt DateTime @updatedAt
   deliveries SmsAttempt[]
   @@index([status,availableAt])
+  @@index([installmentId,kind])
 }
 model SmsAttempt {
   id String @id @default(cuid())

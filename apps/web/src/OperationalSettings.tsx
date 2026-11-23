@@ -9,6 +9,7 @@ export function OperationalSettings({
   update: (key: string, value: unknown) => void;
 }) {
   const { data } = useApp();
+  const dayText = (value: number[] | string) => Array.isArray(value) ? value.join("، ") : value;
   return (
     <>
       <div className="form-divider" />
@@ -82,7 +83,7 @@ export function OperationalSettings({
         می‌شوند.
       </div>
       <div className="form-divider" />
-      <h3>یادآوری و تأیید پیامکی</h3>
+      <h3>زمان‌بندی یادآوری اقساط و دیرکرد</h3>
       <div className="service-badges">
         <Badge tone={data.services.sms.configured ? "success" : "warning"}>
           {data.services.sms.configured
@@ -105,20 +106,44 @@ export function OperationalSettings({
           options={{ true: "فعال", false: "غیرفعال" }}
         />
         <Field
-          label="یادآوری چند روز پیش از سررسید"
+          label="روزهای یادآوری پیش از سررسید"
+          value={dayText(form.smsReminderDays)}
+          onChange={(v) => update("smsReminderDays", v)}
+          placeholder="۵، ۳، ۱، ۰"
+          hint="۰ یعنی روز سررسید؛ خالی یعنی غیرفعال. بازه مجاز: ۰ تا ۶۰ روز."
+        />
+        <Select
+          label="روش یادآوری دیرکرد"
+          value={form.smsOverdueMode}
+          onChange={(v) => update("smsOverdueMode", v)}
+          options={{ DAYS: "روزهای مشخص پس از سررسید", INTERVAL: "تکرار با فاصله ثابت" }}
+        />
+        {form.smsOverdueMode === "DAYS" ? (
+          <Field
+            label="روزهای ارسال پس از سررسید"
+            value={dayText(form.smsOverdueDays)}
+            onChange={(v) => update("smsOverdueDays", v)}
+            placeholder="۱، ۲، ۳، ۷، ۱۴"
+            hint="مثلاً ۱، ۲، ۳ یعنی روز اول، دوم و سوم دیرکرد. خالی یعنی غیرفعال."
+          />
+        ) : (
+          <Field
+            label="تکرار یادآوری دیرکرد هر چند روز"
+            type="number"
+            min={1}
+            max={365}
+            value={form.smsOverdueEveryDays}
+            onChange={(v) => update("smsOverdueEveryDays", Number(v))}
+          />
+        )}
+        <Field
+          label="سقف تعداد یادآوری خودکار هر قسط"
           type="number"
           min={0}
-          max={60}
-          value={form.smsBeforeDays}
-          onChange={(v) => update("smsBeforeDays", Number(v))}
-        />
-        <Field
-          label="تکرار یادآوری دیرکرد هر چند روز"
-          type="number"
-          min={1}
-          max={365}
-          value={form.smsOverdueEveryDays}
-          onChange={(v) => update("smsOverdueEveryDays", Number(v))}
+          max={1000}
+          value={form.smsMaxReminders}
+          onChange={(v) => update("smsMaxReminders", Number(v))}
+          hint="مجموع پیام‌های قبل و بعد از سررسید؛ ۰ یعنی بدون سقف."
         />
         <Field
           label="ساعت آغاز یادآوری به وقت تهران"
@@ -128,6 +153,14 @@ export function OperationalSettings({
           value={form.smsHour}
           onChange={(v) => update("smsHour", Number(v))}
         />
+        <Field
+          label="دقیقه ارسال"
+          type="number"
+          min={0}
+          max={59}
+          value={form.smsMinute}
+          onChange={(v) => update("smsMinute", Number(v))}
+        />
         <Select
           label="پیامک تأیید ثبت دریافت"
           value={String(form.smsPaymentConfirmation)}
@@ -135,12 +168,22 @@ export function OperationalSettings({
           options={{ true: "فعال", false: "غیرفعال" }}
         />
       </div>
+      <div className="notice blue">
+        زمان‌بندی برای هر قسط پرداخت‌نشده جداگانه اجرا می‌شود؛ هر روز حداکثر یک یادآوری
+        خودکار برای همان قسط ارسال می‌شود. روزهای دیرکرد از تاریخ سررسید محاسبه
+        می‌شوند و به مهلت جریمه وابسته نیستند. پس از تسویه، یادآوری متوقف می‌شود.
+        پیام‌های لغوشده یا کنارگذاشته‌شده در سقف تعداد حساب نمی‌شوند؛ پیام ناموفق
+        یا با نتیجه نامشخص حساب می‌شود. ارسال دستی و تأیید پرداخت سقف جداگانه ندارند.
+        تغییر سقف، پیام‌های قبلاً صف‌شده را لغو نمی‌کند.
+      </div>
       <p className="help-text">
         متغیرهای متن:{" "}
         {
-          "{name}، {loan}، {installment}، {amount}، {dueDate}، {lateDays}، {receipt}، {organization}"
+          "{name}، {loan}، {installment}، {amount}، {dueDate}، {lateDays}، {receipt}، {organization}، {dueStatus}"
         }
-        . برای ارسال در روز سررسید، تعداد روز پیش از سررسید را صفر بگذارید. بدون مشخصات سرویس، ارسال واقعی انجام نمی‌شود.
+        . متغیر {"{dueStatus}"} با توجه به زمان ارسال، «سررسید می‌شود» یا
+        «سررسید شده است» خواهد بود. برنامه پس از ساعت تعیین‌شده به وقت تهران
+        ارسال می‌کند؛ روزهای ازدست‌رفته در روز بعد جبران نمی‌شوند.
       </p>
       <TextArea
         label="متن یادآوری سررسید"

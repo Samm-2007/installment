@@ -1,4 +1,4 @@
-import { Decimal, dayDiff, iso, money, today, toJalali } from "@mehran/domain";
+import { dayDiff, money, today, toJalali } from "@mehran/domain";
 import type { Prisma, User } from "./generated/prisma/client";
 import { db } from "./db";
 import {
@@ -12,6 +12,7 @@ import {
   viewLoan,
   type LoadedLoan,
 } from "./service";
+import { scheduleClock, scheduleKind } from "./sms-schedule";
 export function smsStatus() {
   const provider = process.env.SMS_PROVIDER ?? "disabled";
   return {
@@ -106,7 +107,8 @@ export async function queueManualReminder(u: User, loanId: string, b: any) {
         installment: String(row.index),
         amount: money(row.remaining),
         dueDate: toJalali(row.dueDate),
-        lateDays: String(row.lateDays),
+        lateDays: String(Math.max(0, dayDiff(today(), row.dueDate))),
+        dueStatus: dayDiff(row.dueDate, today()) > 0 ? "سررسید می‌شود" : "سررسید شده است",
         organization: s.organization,
       },
     );
@@ -136,15 +138,8 @@ export async function planReminders(now = new Date()) {
   const s = await db.settings.findUniqueOrThrow({ where: { id: 1 } }),
     config = smsStatus();
   if (!s.smsEnabled || !config.configured) return { queued: 0, disabled: true };
-  const date = today(),
-    hour = Number(
-      new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Tehran",
-        hour: "2-digit",
-        hour12: false,
-      }).format(now),
-    );
-  if (hour < s.smsHour) return { queued: 0 };
+  const { date, ready } = scheduleClock(now, s);
+  if (!ready) return { queued: 0 };
   const loans = await db.loan.findMany({
     where: { deletedAt: null },
     include: loanInclude,
@@ -153,33 +148,37 @@ export async function planReminders(now = new Date()) {
   for (const l of loans)
     for (const row of viewLoan(l, date).installments) {
       if (row.remaining === "0") continue;
-      const kind =
-        dayDiff(row.dueDate, date) === s.smsBeforeDays
-          ? "REMINDER"
-          : row.lateDays > 0 && row.lateDays % s.smsOverdueEveryDays === 0
-            ? "OVERDUE"
-            : null;
+      const kind = scheduleKind(s, row, date);
       if (!kind) continue;
       const key = `scheduled:${date}:${kind}:${row.id}`;
       await db.$transaction(async (tx) => {
         await lock(tx, l.id);
-        if (await tx.smsMessage.findUnique({ where: { idempotencyKey: key } }))
-          return;
-        const current = viewLoan(
-          await getLoan(l.id, tx),
-          date,
-        ).installments.find((i) => i.id === row.id);
-        if (!current || current.remaining === "0") return;
+        if (await tx.smsMessage.findFirst({ where: {
+          installmentId: row.id,
+          idempotencyKey: { startsWith: `scheduled:${date}:` },
+        } })) return;
+        const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
+        const current = viewLoan(await getLoan(l.id, tx), date).installments.find((i) => i.id === row.id);
+        if (!settings.smsEnabled || !scheduleClock(now, settings).ready ||
+          !current || scheduleKind(settings, current, date) !== kind) return;
+        if (settings.smsMaxReminders > 0) {
+          const count = await tx.smsMessage.count({ where: {
+            installmentId: row.id, kind: { in: ["REMINDER", "OVERDUE"] },
+            status: { notIn: ["CANCELLED", "SKIPPED"] },
+          } });
+          if (count >= settings.smsMaxReminders) return;
+        }
         const body = render(
-          kind === "REMINDER" ? s.smsReminderTemplate : s.smsOverdueTemplate,
+          kind === "REMINDER" ? settings.smsReminderTemplate : settings.smsOverdueTemplate,
           {
             name: l.member.fullName,
             loan: String(l.externalId ?? l.number),
             installment: String(row.index),
             amount: money(current.remaining),
             dueDate: toJalali(row.dueDate),
-            lateDays: String(current.lateDays),
-            organization: s.organization,
+            lateDays: String(Math.max(0, dayDiff(date, current.dueDate))),
+            dueStatus: dayDiff(current.dueDate, date) > 0 ? "سررسید می‌شود" : "سررسید شده است",
+            organization: settings.organization,
           },
         );
         await enqueue(tx, {
@@ -381,12 +380,17 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
           loan && !loan.deletedAt
             ? viewLoan(loan).installments.find((i) => i.id === m.installmentId)
             : null;
-        if (!row || row.remaining === "0") {
+        const scheduled = cur.kind === "REMINDER" || cur.kind === "OVERDUE";
+        const clock = scheduleClock(new Date(), s);
+        if (scheduled && !clock.ready) return false;
+        const expired = scheduled && (cur.idempotencyKey.split(":")[1] !== clock.date ||
+          !row || scheduleKind(s, row, clock.date) !== cur.kind);
+        if (!row || row.remaining === "0" || expired) {
           await tx.smsMessage.update({
             where: { id: m.id },
             data: {
               status: "SKIPPED",
-              lastError: "قسط تسویه یا پرونده بایگانی شده است",
+              lastError: expired ? "زمان‌بندی پیام تغییر کرده یا روز ارسال گذشته است" : "قسط تسویه یا پرونده بایگانی شده است",
             },
           });
           await audit(

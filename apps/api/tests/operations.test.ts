@@ -708,6 +708,54 @@ describe("object storage and reminders", () => {
     await planReminders();
     expect(await db.smsMessage.count()).toBe(total);
   });
+  test("custom reminder days, Tehran minute, duplicate prevention and total cap", async () => {
+    process.env.SMS_PROVIDER = "log";
+    await settings({ smsEnabled: true, smsReminderDays: "۳، ۱، ۰، ۱",
+      smsOverdueMode: "DAYS", smsOverdueDays: "۱، ۲، ۳", smsMaxReminders: 4,
+      smsHour: 9, smsMinute: 30 });
+    const saved = await db.settings.findUniqueOrThrow({ where: { id: 1 } });
+    expect(saved.smsReminderDays).toEqual([0, 1, 3]);
+    const l = await loan({ firstDue: addDays(today(), 3), count: 1,
+      annualRate: 0, penaltyRate: 0 });
+    const at = (days: number, time = "09:30") => new Date(`${addDays(today(), days)}T${time}:00+03:30`);
+    const messages = () => db.smsMessage.findMany({ where: { loanId: l.id, kind: { in: ["REMINDER", "OVERDUE"] } }, orderBy: { createdAt: "asc" } });
+    await planReminders(at(0, "09:29"));
+    expect(await messages()).toHaveLength(0);
+    await Promise.all([planReminders(at(0)), planReminders(at(0))]);
+    expect(await messages()).toHaveLength(1);
+    expect((await messages())[0].text).toContain("سررسید می‌شود");
+    await planReminders(at(1)); // two days before due: not selected
+    expect(await messages()).toHaveLength(1);
+    for (const offset of [2, 3, 4, 5, 6]) await planReminders(at(offset));
+    const rows = await messages();
+    expect(rows).toHaveLength(4); // three reminder days and first overdue day
+    expect(rows.filter((r) => r.kind === "OVERDUE")).toHaveLength(1);
+    expect(rows[2].text).toContain("سررسید شده است");
+    await settings({ smsMaxReminders: 0 });
+    await planReminders(at(5));
+    expect(await messages()).toHaveLength(5);
+    await planReminders(at(7)); // fourth overdue day is not selected
+    expect(await messages()).toHaveLength(5);
+    await settings({ smsHour: 0, smsMinute: 0 });
+    for (let batch = 0; batch < 20; batch++) {
+      if (!(await messages()).some((r) => r.status === "QUEUED")) break;
+      await dispatchSms();
+    }
+    const future = (await messages()).filter((r) => !r.idempotencyKey.includes(`scheduled:${today()}:`));
+    expect(future.every((r) => r.status === "SKIPPED")).toBe(true);
+  });
+  test("invalid scheduling settings are rejected without changing saved values", async () => {
+    for (const patch of [
+      { smsReminderDays: "۱، نامعتبر" }, { smsReminderDays: [61] },
+      { smsOverdueDays: [0] }, { smsOverdueMode: "UNKNOWN" },
+      { smsMinute: 60 }, { smsMaxReminders: -1 }, { smsOverdueDays: Array(61).fill(1) },
+    ]) {
+      const before = await db.settings.findUniqueOrThrow({ where: { id: 1 } });
+      const response = await req("/settings", { ...before, ...patch }, cookie, "PUT");
+      expect(response.status).toBe(400);
+      expect(await db.settings.findUniqueOrThrow({ where: { id: 1 } })).toEqual(before);
+    }
+  });
   test("voiding a receipt cancels its queued confirmation with a document", async () => {
     process.env.SMS_PROVIDER = "log";
     await settings({ smsEnabled: true, smsPaymentConfirmation: true });
