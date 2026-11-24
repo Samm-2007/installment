@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { sendSms, smsStatus } from "../src/sms";
+import { withSmsOptOut } from "@mehran/domain";
+import { sendSms as sendSmsAt, smsStatus } from "../src/sms";
 
+const sendSms = (message: Parameters<typeof sendSmsAt>[0]) => sendSmsAt(message, new Date("2026-11-24T12:00:00+03:30"));
 const originalFetch = globalThis.fetch;
 const originalEnv = { ...process.env };
 const message = {
@@ -30,7 +32,7 @@ test("direct send preserves Persian text and omits an unset sender", async () =>
     expect(init?.headers).toEqual({ "Content-Type": "application/x-www-form-urlencoded" });
     const body = new URLSearchParams(String(init?.body));
     expect(body.get("receptor")).toBe(message.phone);
-    expect(body.get("message")).toBe(message.text);
+    expect(body.get("message")).toBe(withSmsOptOut(message.text));
     expect(body.has("sender")).toBe(false);
     expect(body.has("template")).toBe(false);
     return Response.json({ return: { status: 200 }, entries: [{ messageid: 123 }] });
@@ -70,4 +72,13 @@ test("a missing API key blocks sending before any network request", async () => 
   globalThis.fetch = (async () => { throw new Error("must not fetch"); }) as unknown as typeof fetch;
   expect(smsStatus().configured).toBe(false);
   await expect(sendSms(message)).rejects.toMatchObject({ uncertain: false, retryable: false });
+});
+
+test("night sending is blocked before fetch and provides the next morning", async () => {
+  let called = false;
+  globalThis.fetch = (async () => { called = true; throw new Error("must not fetch"); }) as unknown as typeof fetch;
+  await expect(sendSmsAt(message, new Date("2026-11-24T22:00:00+03:30"))).rejects.toMatchObject({
+    uncertain: false, retryable: false, availableAt: new Date("2026-11-25T07:00:00+03:30"),
+  });
+  expect(called).toBe(false);
 });

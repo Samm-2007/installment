@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { today, toJalali } from "@mehran/domain";
+import { today, toJalali, withSmsOptOut } from "@mehran/domain";
 import { useApp } from "./state";
 import { api, fa, money } from "./lib";
 import { Button, Modal, Select, TextArea } from "./ui";
@@ -127,8 +127,17 @@ export function SmsComposer({
         />
         <p className="help-text">
           {fa(body.length)} از ۱۰۰۰ نویسه. متن آماده قابل ویرایش است؛ همین متن
-          ارسال خواهد شد.
+          ارسال خواهد شد. عبارت «لغو۱۱» خودکار به انتهای پیام اضافه می‌شود.
         </p>
+        {body.trim() && (
+          <div
+            className="notice blue"
+            style={{ whiteSpace: "pre-wrap" }}
+            aria-label="پیش‌نمایش متن ارسالی"
+          >
+            {withSmsOptOut(body)}
+          </div>
+        )}
         <TextArea
           label="علت ارسال پیام مستقیم"
           value={reason}
@@ -143,8 +152,9 @@ export function SmsComposer({
               : `پیام به ${fa(current?.member.phone ?? "")} در صف ارسال مستقیم قرار می‌گیرد. زمان‌بندی یادآوری روی این پیام اعمال نمی‌شود.`}
         </div>
         <p className="help-text">
-          ارسال به‌تنهایی به معنی تحویل نیست؛ نتیجه را در تب پیامک‌ها بررسی
-          کنید.
+          ارسال واقعی فقط از ۰۷:۰۰ تا ۲۱:۵۹ تهران انجام می‌شود؛ خارج این بازه،
+          پیام تا ساعت ۷ صبح در صف می‌ماند. پیام‌های گروهی ممکن است در انتظار
+          بررسی پشتیبانی باشند. نتیجه را در تب پیامک‌ها بررسی کنید.
         </p>
         <div className="form-actions">
           <Button

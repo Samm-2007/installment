@@ -1,4 +1,4 @@
-import { dayDiff, money, today, toJalali } from "@mehran/domain";
+import { dayDiff, money, today, toJalali, withSmsOptOut, smsSendingWindow } from "@mehran/domain";
 import type { Prisma, User } from "./generated/prisma/client";
 import { db } from "./db";
 import {
@@ -45,7 +45,8 @@ async function enqueue(
   });
   if (existing) return existing;
   const message = await tx.smsMessage.create({
-    data: { ...data, provider: smsStatus().provider },
+    data: { ...data, text: withSmsOptOut(data.text), provider: smsStatus().provider,
+      availableAt: smsStatus().simulation ? new Date() : smsSendingWindow().nextAllowedAt },
   });
   await audit(
     tx,
@@ -97,7 +98,7 @@ export async function queueDirectSms(u: User, loanId: string, b: any) {
     const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
     if (!settings.smsEnabled || !smsStatus().configured)
       fail("ابتدا پیامک را در تنظیمات و env فعال کنید");
-    const body = text(b.text, 1000, true);
+    const body = withSmsOptOut(text(b.text, 1000, true));
     const key = `direct:${loanId}:${text(b.idempotencyKey, 100, true)}`;
     const reason = text(b.reason, 1000, true);
     const existing = await tx.smsMessage.findUnique({ where: { idempotencyKey: key } });
@@ -214,6 +215,7 @@ export async function planReminders(now = new Date()) {
   const s = await db.settings.findUniqueOrThrow({ where: { id: 1 } }),
     config = smsStatus();
   if (!s.smsEnabled || !config.configured) return { queued: 0, disabled: true };
+  if (!config.simulation && !smsSendingWindow(now).allowed) return { queued: 0, deferred: true };
   const { date, ready } = scheduleClock(now, s);
   if (!ready) return { queued: 0 };
   const loans = await db.loan.findMany({
@@ -282,6 +284,7 @@ class DeliveryError extends Error {
     message: string,
     public uncertain = false,
     public retryable = false,
+    public availableAt?: Date,
   ) {
     super(message);
   }
@@ -290,7 +293,7 @@ export async function sendSms(m: {
   phone: string;
   text: string;
   id: string;
-}): Promise<Delivery> {
+}, now = new Date()): Promise<Delivery> {
   const config = smsStatus();
   if (!config.configured)
     throw new DeliveryError("سرویس پیامک پیکربندی نشده است");
@@ -299,6 +302,10 @@ export async function sendSms(m: {
       status: "SIMULATED",
       detail: "حالت آزمایشی؛ هیچ پیامکی ارسال نشده است",
     };
+  const window = smsSendingWindow(now);
+  if (!window.allowed)
+    throw new DeliveryError("ارسال پیامک فقط بین ۰۷:۰۰ تا ۲۱:۵۹ تهران مجاز است؛ زمان مجاز بعدی ساعت ۰۷:۰۰ تهران است", false, false, window.nextAllowedAt);
+  const finalText = withSmsOptOut(m.text);
   try {
     if (config.provider === "kavenegar") {
       const r = await fetch(
@@ -311,7 +318,7 @@ export async function sendSms(m: {
             ...(process.env.SMS_SENDER?.trim()
               ? { sender: process.env.SMS_SENDER.trim() }
               : {}),
-            message: m.text,
+            message: finalText,
           }),
           signal: AbortSignal.timeout(15000),
         },
@@ -340,7 +347,7 @@ export async function sendSms(m: {
       },
       body: JSON.stringify({
         to: m.phone,
-        text: m.text,
+        text: finalText,
         idempotencyKey: m.id,
         sender: process.env.SMS_SENDER,
       }),
@@ -367,7 +374,7 @@ export async function sendSms(m: {
     );
   }
 }
-export async function dispatchSms(deliver: typeof sendSms = sendSms) {
+export async function dispatchSms(deliver: typeof sendSms = sendSms, now = new Date()) {
   // Unknown delivery is deliberately not retried automatically.
   const stale = await db.smsMessage.findMany({
     where: {
@@ -411,6 +418,8 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
         },
       );
     });
+  if (!smsStatus().simulation && !smsSendingWindow(now).allowed)
+    return { processed: 0, deferred: true };
   const pending = await db.smsMessage.findMany({
     where: {
       status: { in: ["QUEUED", "RETRY"] },
@@ -468,7 +477,7 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
             ? viewLoan(loan).installments.find((i) => i.id === m.installmentId)
             : null;
         const scheduled = cur.kind === "REMINDER" || cur.kind === "OVERDUE";
-        const clock = scheduleClock(new Date(), s);
+        const clock = scheduleClock(now, s);
         if (scheduled && !clock.ready) return false;
         const expired = scheduled && (cur.idempotencyKey.split(":")[1] !== clock.date ||
           !row || scheduleKind(s, row, clock.date) !== cur.kind);
@@ -493,13 +502,13 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
       }
       await tx.smsMessage.update({
         where: { id: m.id },
-        data: { status: "SENDING", attempts: { increment: 1 } },
+        data: { status: "SENDING", text: withSmsOptOut(cur.text), attempts: { increment: 1 } },
       });
       return true;
     });
     if (!claimed) continue;
     try {
-      const result = await deliver(m);
+      const result = await deliver({ ...m, text: withSmsOptOut(m.text) });
       await db.$transaction(async (tx) => {
         await tx.smsMessage.update({
           where: { id: m.id },
@@ -521,7 +530,7 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
       });
     } catch (e) {
       const error = e as DeliveryError,
-        status = error.uncertain
+        status = error.availableAt ? "RETRY" : error.uncertain
           ? "UNKNOWN"
           : error.retryable && m.attempts < 2
             ? "RETRY"
@@ -532,7 +541,8 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
           data: {
             status,
             lastError: error.message,
-            availableAt: new Date(Date.now() + 60000 * 2 ** m.attempts),
+            availableAt: error.availableAt ?? new Date(Date.now() + 60000 * 2 ** m.attempts),
+            ...(error.availableAt ? { attempts: { decrement: 1 } } : {}),
           },
         });
         await tx.smsAttempt.create({
