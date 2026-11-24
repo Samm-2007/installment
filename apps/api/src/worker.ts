@@ -1,4 +1,4 @@
-import { planReminders, dispatchSms } from "./sms";
+import { planReminders, dispatchSms, syncSmsDelivery } from "./sms";
 let stopped = false;
 process.on("SIGTERM", () => {
   stopped = true;
@@ -13,6 +13,7 @@ while (!stopped) {
   try {
     await planReminders();
     await dispatchSms();
+    await syncSmsDelivery();
   } catch (e) {
     console.error(
       "Reminder worker:",

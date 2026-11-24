@@ -3,7 +3,7 @@ import ExcelJS from "exceljs";
 import { Decimal, addDays, addJalaliMonths, iso, today } from "@mehran/domain";
 import { app } from "../src";
 import { db } from "../src/db";
-import { dispatchSms, planReminders, sendSms } from "../src/sms";
+import { dispatchSms, planReminders, sendSms, syncSmsDelivery } from "../src/sms";
 if (
   new URL(process.env.DATABASE_URL!).searchParams.get("schema") !==
   "integration_test"
@@ -755,6 +755,56 @@ describe("object storage and reminders", () => {
       expect(response.status).toBe(400);
       expect(await db.settings.findUniqueOrThrow({ where: { id: 1 } })).toEqual(before);
     }
+  });
+  test("direct custom messages use the loan recipient and are idempotent", async () => {
+    process.env.SMS_PROVIDER = "log";
+    await settings({ smsEnabled: true });
+    const l = await loan();
+    const payload = { text: "پیام دلخواه برای پیگیری پرداخت", reason: "پیگیری مستقیم",
+      idempotencyKey: prefix + "direct", phone: "09121111111" };
+    const result = await req(`/loans/${l.id}/messages`, payload, opCookie);
+    expect(result.status).toBe(200);
+    expect(result.data.kind).toBe("DIRECT");
+    expect(result.data.phone).toBe(l.member.phone);
+    expect((await req(`/loans/${l.id}/messages`, payload, opCookie)).data.id).toBe(result.data.id);
+    expect((await req(`/loans/${l.id}/messages`, { ...payload, text: "changed" }, opCookie)).status).toBe(400);
+    for (const text of [" ", "x".repeat(1001)])
+      expect((await req(`/loans/${l.id}/messages`, { ...payload, text, idempotencyKey: crypto.randomUUID() })).status).toBe(400);
+    await dispatchSms();
+    const history = await req(`/sms?loanId=${l.id}`);
+    expect(history.data).toHaveLength(1);
+    expect(history.data[0]).toMatchObject({ id: result.data.id, status: "SIMULATED", text: payload.text });
+    expect(await db.document.count({ where: { kind: "SMS_DIRECT_REQUESTED", entityId: result.data.id } })).toBe(1);
+  });
+  test("delivery tracking separates carrier acceptance from handset delivery", async () => {
+    process.env.SMS_PROVIDER = "kavenegar";
+    process.env.SMS_API_KEY = "fixture-key";
+    await settings({ smsEnabled: true });
+    const l = await loan();
+    const r = await req(`/loans/${l.id}/messages`, { text: "پیام تست تحویل", reason: "آزمون", idempotencyKey: crypto.randomUUID() });
+    expect(r.status).toBe(200);
+    await dispatchSms(async () => ({ status: "SENT", providerId: "987654321", detail: "accepted" }));
+    let code = 5;
+    const statuses = async (ids: string[]) => {
+      expect(ids).toContain("987654321");
+      return [{ messageid: 987654321, status: code, statustext: code === 5 ? "ارسال به مخابرات" : "تحویل شد" }];
+    };
+    await syncSmsDelivery(statuses);
+    expect(await db.smsMessage.findUnique({ where: { id: r.data.id } })).toMatchObject({ status: "SENT", deliveryStatus: "PENDING", providerStatus: 5 });
+    expect(await syncSmsDelivery(async () => { throw new Error("cooldown must prevent fetch"); })).toEqual({ checked: 0, changed: 0 });
+    await db.smsMessage.update({ where: { id: r.data.id }, data: { deliveryCheckedAt: new Date(0) } });
+    await syncSmsDelivery(statuses);
+    expect(await db.smsAttempt.count({ where: { messageId: r.data.id, status: "DELIVERY_PENDING" } })).toBe(1);
+    await db.smsMessage.update({ where: { id: r.data.id }, data: { deliveryCheckedAt: new Date(0) } });
+    await expect(syncSmsDelivery(async () => { throw new Error("provider unavailable"); })).rejects.toThrow("provider unavailable");
+    expect((await db.smsMessage.findUniqueOrThrow({ where: { id: r.data.id } })).deliveryStatus).toBe("PENDING");
+    code = 10;
+    await syncSmsDelivery(statuses);
+    expect((await req(`/sms?loanId=${l.id}`)).data[0]).toMatchObject({ status: "SENT", deliveryStatus: "DELIVERED", providerStatus: 10 });
+    expect(await syncSmsDelivery(async () => { throw new Error("terminal states must not fetch"); })).toEqual({ checked: 0, changed: 0 });
+    expect(await db.smsAttempt.count({ where: { messageId: r.data.id, status: "DELIVERY_DELIVERED" } })).toBe(1);
+    process.env.SMS_PROVIDER = "log";
+    delete process.env.SMS_API_KEY;
   });
   test("voiding a receipt cancels its queued confirmation with a document", async () => {
     process.env.SMS_PROVIDER = "log";

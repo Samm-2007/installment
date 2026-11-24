@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { SmsComposer } from "./SmsComposer";
+import { useCallback, useEffect, useState } from "react";
 import {
   Check,
   Clock3,
@@ -47,6 +48,28 @@ const smsLabels: Record<string, string> = {
   HELD: "نیازمند بررسی",
   CANCELLED: "لغوشده",
   SKIPPED: "نیاز به ارسال برطرف شده",
+};
+const deliveryLabels: Record<string, string> = {
+  UNCONFIRMED: "تحویل تأیید نشده",
+  PENDING: "در انتظار تحویل / نزد مخابرات",
+  DELIVERED: "تحویل به گوشی",
+  UNDELIVERED: "تحویل نشده",
+  FAILED: "خطای ارسال از خط",
+  BLOCKED: "مسدود توسط گیرنده",
+  CANCELLED: "لغو یا برگشت هزینه",
+  INVALID: "شناسه نامعتبر یا منقضی",
+};
+const attemptLabel = (status: string) =>
+  status.startsWith("DELIVERY_")
+    ? (deliveryLabels[status.slice(9)] ?? status)
+    : (smsLabels[status] ?? status);
+const smsKinds: Record<string, string> = {
+  DIRECT: "پیام مستقیم",
+  MANUAL: "یادآوری دستی",
+  REMINDER: "یادآوری سررسید",
+  OVERDUE: "یادآوری دیرکرد",
+  PAYMENT: "تأیید پرداخت",
+  RESEND: "ارسال مجدد",
 };
 export function FollowUpForm({
   loan,
@@ -116,6 +139,12 @@ export function FollowUpForm({
             options={outcomes}
           />
         </div>
+        {form.contactType === "SMS" && (
+          <p className="notice blue">
+            این فرم فقط سابقه پیگیری را ثبت می‌کند. برای فرستادن پیام از «ارسال
+            پیام مستقیم» استفاده کنید.
+          </p>
+        )}
         <TextArea
           label="شرح پیگیری"
           value={form.note}
@@ -180,7 +209,7 @@ export function FollowUpForm({
   );
 }
 export function FollowUps({ loan }: { loan: Loan }) {
-  const { data, modal } = useApp();
+  const { data, modal, close } = useApp();
   const replaced = new Set(loan.followUps.map((f) => f.replacesId));
   return (
     <div>
@@ -189,13 +218,29 @@ export function FollowUps({ loan }: { loan: Loan }) {
           <h3>پیگیری‌های وصول</h3>
           <p>نسخه قبلی پیگیری پس از اصلاح باقی می‌ماند.</p>
         </div>
-        <Button
-          tone="primary"
-          onClick={() => modal(<FollowUpForm loan={loan} />)}
-        >
-          <Plus size={16} />
-          پیگیری جدید
-        </Button>
+        <div className="row-actions">
+          <Button onClick={() => modal(<SmsComposer loan={loan} />)}>
+            ارسال پیام مستقیم
+          </Button>
+          <Button
+            onClick={() =>
+              modal(
+                <Modal title="پیامک‌های این وام" wide onClose={close}>
+                  <SmsPage initialLoanId={loan.id} />
+                </Modal>,
+              )
+            }
+          >
+            سوابق پیامک
+          </Button>
+          <Button
+            tone="primary"
+            onClick={() => modal(<FollowUpForm loan={loan} />)}
+          >
+            <Plus size={16} />
+            پیگیری جدید
+          </Button>
+        </div>
       </div>
       {loan.followUps.length ? (
         <div className="followup-list">
@@ -394,14 +439,33 @@ function SmsAction({
     </Modal>
   );
 }
-function SmsPage() {
+function SmsPage({ initialLoanId = "" }: { initialLoanId?: string }) {
   const { data, run, busy, modal, close } = useApp();
   const [rows, setRows] = useState<any[]>([]),
-    [filter, setFilter] = useState("all");
-  const load = async () => setRows(await api("/sms"));
+    [filter, setFilter] = useState("all"),
+    [deliveryFilter, setDeliveryFilter] = useState("all"),
+    [loanFilter, setLoanFilter] = useState(initialLoanId);
+  const load = useCallback(async () => {
+    setRows(
+      await api(
+        "/sms" +
+          (loanFilter ? `?loanId=${encodeURIComponent(loanFilter)}` : ""),
+      ),
+    );
+  }, [loanFilter]);
   useEffect(() => {
     void load();
-  }, []);
+    const timer = window.setInterval(() => {
+      void load().catch(() => {});
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+  const visibleRows = rows.filter(
+    (r) =>
+      (filter === "all" || r.status === filter) &&
+      (deliveryFilter === "all" ||
+        (r.status === "SENT" && r.deliveryStatus === deliveryFilter)),
+  );
   return (
     <>
       <div className="section-heading">
@@ -416,6 +480,35 @@ function SmsPage() {
           </p>
         </div>
         <div className="row-actions">
+          <Button
+            tone="primary"
+            disabled={!data.loans.length}
+            onClick={() =>
+              modal(
+                <SmsComposer
+                  loan={data.loans.find((l) => l.id === loanFilter)}
+                  onDone={load}
+                />,
+              )
+            }
+          >
+            ارسال پیام مستقیم
+          </Button>
+          <Button
+            disabled={busy || data.services.sms.provider !== "kavenegar"}
+            onClick={() =>
+              void run(
+                async () => {
+                  await api("/sms/status", {});
+                  await load();
+                },
+                "وضعیت تحویل بررسی شد",
+                false,
+              )
+            }
+          >
+            استعلام تحویل از کاوه‌نگار
+          </Button>
           <Button onClick={() => void load()}>
             <RefreshCw size={15} />
             به‌روزرسانی
@@ -443,113 +536,182 @@ function SmsPage() {
           )}
         </div>
       </div>
-      <Select
-        label="وضعیت پیامک"
-        value={filter}
-        onChange={setFilter}
-        options={{ all: "همه وضعیت‌ها", ...smsLabels }}
-      />
-      {rows.filter((r) => filter === "all" || r.status === filter).length ? (
+      <div className="form-grid three">
+        <Select
+          label="پیامک‌های وام"
+          value={loanFilter}
+          onChange={setLoanFilter}
+          options={{
+            "": "همه وام‌ها",
+            ...Object.fromEntries(
+              data.loans.map((l) => [
+                l.id,
+                `${l.member.fullName} — وام ${fa(l.externalId ?? l.number)}`,
+              ]),
+            ),
+          }}
+        />
+        <Select
+          label="وضعیت تحویل به گوشی"
+          value={deliveryFilter}
+          onChange={setDeliveryFilter}
+          options={{ all: "همه وضعیت‌های تحویل", ...deliveryLabels }}
+        />
+        <Select
+          label="وضعیت پیامک"
+          value={filter}
+          onChange={setFilter}
+          options={{ all: "همه وضعیت‌ها", ...smsLabels }}
+        />
+      </div>
+      <p className="help-text">
+        پذیرش سرویس، تحویل به گوشی نیست. وضعیت تحویل کاوه‌نگار خودکار بررسی
+        می‌شود؛ استعلام هر پیام حداقل یک دقیقه فاصله دارد. آخرین ۲۰۰ پیام نمایش
+        داده می‌شود.
+      </p>
+      {visibleRows.length ? (
         <Table
           headers={[
             "تاریخ",
-            "شماره همراه",
+            "گیرنده و نوع پیام",
             "متن",
-            "وضعیت",
+            "وضعیت ارسال",
+            "تحویل به گوشی",
             "تلاش‌ها",
             "عملیات",
           ]}
         >
-          {rows
-            .filter((r) => filter === "all" || r.status === filter)
-            .map((r) => (
-              <tr key={r.id}>
-                <td>{fa(toJalali(r.createdAt))}</td>
-                <td>{fa(r.phone)}</td>
-                <td className="wrap-cell sms-text">{r.text}</td>
-                <td>
-                  <Badge
-                    tone={
-                      r.status === "SENT"
-                        ? "success"
-                        : r.status === "SIMULATED"
-                          ? "blue"
-                          : ["FAILED", "UNKNOWN"].includes(r.status)
+          {visibleRows.map((r) => (
+            <tr key={r.id}>
+              <td>{fa(toJalali(r.createdAt))}</td>
+              <td>
+                {data.members.find((m) => m.id === r.memberId)?.fullName ?? "—"}
+                <br />
+                {fa(r.phone)}
+                <br />
+                <small>{smsKinds[r.kind] ?? r.kind}</small>
+              </td>
+              <td className="wrap-cell sms-text">{r.text}</td>
+              <td>
+                <Badge
+                  tone={
+                    r.status === "SENT"
+                      ? "success"
+                      : r.status === "SIMULATED"
+                        ? "blue"
+                        : ["FAILED", "UNKNOWN"].includes(r.status)
+                          ? "danger"
+                          : "neutral"
+                  }
+                >
+                  {smsLabels[r.status] ?? r.status}
+                </Badge>
+              </td>
+              <td>
+                {r.status === "SIMULATED" ? (
+                  "ارسال واقعی ندارد"
+                ) : r.status !== "SENT" ? (
+                  "—"
+                ) : (
+                  <>
+                    <Badge
+                      tone={
+                        r.deliveryStatus === "DELIVERED"
+                          ? "success"
+                          : [
+                                "FAILED",
+                                "BLOCKED",
+                                "UNDELIVERED",
+                                "INVALID",
+                              ].includes(r.deliveryStatus)
                             ? "danger"
                             : "neutral"
-                    }
-                  >
-                    {smsLabels[r.status] ?? r.status}
-                  </Badge>
-                </td>
-                <td>{fa(r.attempts)}</td>
-                <td>
-                  <div className="row-actions">
-                    <Button
-                      onClick={() =>
-                        modal(
-                          <Modal
-                            title="سوابق تلاش ارسال پیامک"
-                            wide
-                            onClose={close}
-                          >
-                            <p>{r.text}</p>
-                            <p className="help-text">
-                              شناسه سرویس: {r.providerId ?? "—"} · {r.lastError}
-                            </p>
-                            <Table headers={["زمان", "وضعیت", "شرح"]}>
-                              {r.deliveries.map((a: any) => (
-                                <tr key={a.id}>
-                                  <td>{fa(toJalali(a.createdAt))}</td>
-                                  <td>{smsLabels[a.status] ?? a.status}</td>
-                                  <td className="wrap-cell">{a.detail}</td>
-                                </tr>
-                              ))}
-                            </Table>
-                          </Modal>,
-                        )
                       }
                     >
-                      سوابق
-                    </Button>
-                    {data.user.role === "ADMIN" &&
-                      ["QUEUED", "RETRY"].includes(r.status) && (
-                        <Button
-                          onClick={() =>
-                            modal(
-                              <SmsAction
-                                message={r}
-                                action="cancel"
-                                onDone={load}
-                              />,
-                            )
-                          }
+                      {deliveryLabels[r.deliveryStatus] ?? "تحویل تأیید نشده"}
+                    </Badge>
+                    {r.deliveryCheckedAt && (
+                      <small className="help-text">
+                        آخرین استعلام:{" "}
+                        {fa(
+                          new Date(r.deliveryCheckedAt).toLocaleString(
+                            "fa-IR",
+                            { timeZone: "Asia/Tehran" },
+                          ),
+                        )}
+                      </small>
+                    )}
+                  </>
+                )}
+              </td>
+              <td>{fa(r.attempts)}</td>
+              <td>
+                <div className="row-actions">
+                  <Button
+                    onClick={() =>
+                      modal(
+                        <Modal
+                          title="سوابق تلاش ارسال پیامک"
+                          wide
+                          onClose={close}
                         >
-                          لغو صف
-                        </Button>
-                      )}
-                    {data.user.role === "ADMIN" &&
-                      ["FAILED", "UNKNOWN", "HELD", "CANCELLED"].includes(
-                        r.status,
-                      ) && (
-                        <Button
-                          onClick={() =>
-                            modal(
-                              <SmsAction
-                                message={r}
-                                action="resend"
-                                onDone={load}
-                              />,
-                            )
-                          }
-                        >
-                          ارسال مجدد
-                        </Button>
-                      )}
-                  </div>
-                </td>
-              </tr>
-            ))}
+                          <p>{r.text}</p>
+                          <p className="help-text">
+                            شناسه سرویس: {r.providerId ?? "—"} · {r.lastError}
+                          </p>
+                          <Table headers={["زمان", "وضعیت", "شرح"]}>
+                            {r.deliveries.map((a: any) => (
+                              <tr key={a.id}>
+                                <td>{fa(toJalali(a.createdAt))}</td>
+                                <td>{attemptLabel(a.status)}</td>
+                                <td className="wrap-cell">{a.detail}</td>
+                              </tr>
+                            ))}
+                          </Table>
+                        </Modal>,
+                      )
+                    }
+                  >
+                    سوابق
+                  </Button>
+                  {data.user.role === "ADMIN" &&
+                    ["QUEUED", "RETRY"].includes(r.status) && (
+                      <Button
+                        onClick={() =>
+                          modal(
+                            <SmsAction
+                              message={r}
+                              action="cancel"
+                              onDone={load}
+                            />,
+                          )
+                        }
+                      >
+                        لغو صف
+                      </Button>
+                    )}
+                  {data.user.role === "ADMIN" &&
+                    ["FAILED", "UNKNOWN", "HELD", "CANCELLED"].includes(
+                      r.status,
+                    ) && (
+                      <Button
+                        onClick={() =>
+                          modal(
+                            <SmsAction
+                              message={r}
+                              action="resend"
+                              onDone={load}
+                            />,
+                          )
+                        }
+                      >
+                        ارسال مجدد
+                      </Button>
+                    )}
+                </div>
+              </td>
+            </tr>
+          ))}
         </Table>
       ) : (
         <Empty>پیامکی در این بخش ثبت نشده است.</Empty>
@@ -613,7 +775,7 @@ export function Collections() {
         </div>
         <div className="record-space">
           {tab === "sms" ? (
-            <SmsPage />
+            <SmsPage initialLoanId={loanId} />
           ) : (
             <>
               <div className="toolbar">
@@ -676,6 +838,21 @@ export function Collections() {
                   >
                     <MessageSquare size={16} />
                     یادآوری پیامکی
+                  </Button>
+                  <Button
+                    disabled={!loanId}
+                    onClick={() =>
+                      modal(
+                        <SmsComposer
+                          loan={data.loans.find((l) => l.id === loanId)}
+                        />,
+                      )
+                    }
+                  >
+                    ارسال پیام مستقیم
+                  </Button>
+                  <Button disabled={!loanId} onClick={() => setTab("sms")}>
+                    سوابق و وضعیت پیامک‌ها
                   </Button>
                 </div>
               </div>

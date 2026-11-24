@@ -12,6 +12,7 @@ import {
   viewLoan,
   type LoadedLoan,
 } from "./service";
+import { deliveryState, kavenegarStatuses } from "./sms-delivery";
 import { scheduleClock, scheduleKind } from "./sms-schedule";
 export function smsStatus() {
   const provider = process.env.SMS_PROVIDER ?? "disabled";
@@ -89,6 +90,73 @@ export async function enqueuePaymentSms(
     actorId: u.id,
   });
 }
+export async function queueDirectSms(u: User, loanId: string, b: any) {
+  return db.$transaction(async (tx) => {
+    await lock(tx, loanId);
+    const loan = await getLoan(loanId, tx);
+    const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
+    if (!settings.smsEnabled || !smsStatus().configured)
+      fail("ابتدا پیامک را در تنظیمات و env فعال کنید");
+    const body = text(b.text, 1000, true);
+    const key = `direct:${loanId}:${text(b.idempotencyKey, 100, true)}`;
+    const reason = text(b.reason, 1000, true);
+    const existing = await tx.smsMessage.findUnique({ where: { idempotencyKey: key } });
+    if (existing) {
+      if (existing.text !== body || existing.actorId !== u.id)
+        fail("شناسه ارسال قبلاً برای پیام دیگری استفاده شده است");
+      return existing;
+    }
+    const message = await enqueue(tx, {
+      memberId: loan.memberId, loanId, phone: loan.member.phone,
+      kind: "DIRECT", text: body, idempotencyKey: key, actorId: u.id,
+    });
+    await audit(tx, u.id, "SMS_DIRECT_REQUESTED", message.id, { loanId },
+      { entityType: "SMS", loanId, reason });
+    return message;
+  });
+}
+
+export async function syncSmsDelivery(readStatuses = kavenegarStatuses) {
+  if (smsStatus().provider !== "kavenegar" || !smsStatus().configured)
+    return { checked: 0, changed: 0 };
+  const messages = await db.smsMessage.findMany({
+    where: { provider: "kavenegar", status: "SENT", providerId: { not: null },
+      deliveryStatus: { in: ["UNCONFIRMED", "PENDING"] },
+      OR: [{ deliveryCheckedAt: null }, { deliveryCheckedAt: { lt: new Date(Date.now() - 60000) } }],
+    },
+    orderBy: { deliveryCheckedAt: { sort: "asc", nulls: "first" } }, take: 100,
+  });
+  if (!messages.length) return { checked: 0, changed: 0 };
+  const entries = await readStatuses(messages.map((m) => m.providerId!));
+  let checked = 0, changed = 0;
+  for (const message of messages) {
+    const entry = entries.find((e) => String(e.messageid) === message.providerId);
+    if (!entry) continue;
+    const state = deliveryState(entry.status);
+    await db.$transaction(async (tx) => {
+      await lock(tx, "sms:" + message.id);
+      const current = await tx.smsMessage.findUniqueOrThrow({ where: { id: message.id } });
+      if (current.status !== "SENT" || !["UNCONFIRMED", "PENDING"].includes(current.deliveryStatus)) return;
+      await tx.smsMessage.update({ where: { id: message.id }, data: {
+        deliveryStatus: state, providerStatus: entry.status, deliveryCheckedAt: new Date(),
+      } });
+      checked++;
+      if (current.providerStatus === entry.status) return;
+      changed++;
+      await tx.smsAttempt.create({ data: { messageId: message.id,
+        status: "DELIVERY_" + state, providerId: message.providerId,
+        detail: `${entry.status} — ${entry.statustext}`,
+      } });
+      await audit(tx, "SYSTEM", "SMS_DELIVERY_UPDATED", message.id, {}, {
+        entityType: "SMS", loanId: message.loanId ?? undefined,
+        before: { deliveryStatus: current.deliveryStatus, providerStatus: current.providerStatus },
+        after: { deliveryStatus: state, providerStatus: entry.status },
+      });
+    });
+  }
+  return { checked, changed };
+}
+
 export async function queueManualReminder(u: User, loanId: string, b: any) {
   return db.$transaction(async (tx) => {
     await lock(tx, loanId);
@@ -369,6 +437,17 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
           { loanId: m.loanId },
           { entityType: "SMS", loanId: m.loanId ?? undefined },
         );
+        return false;
+      }
+      if (cur.kind === "DIRECT" && cur.loanId && !(await tx.loan.findFirst({
+        where: { id: cur.loanId, deletedAt: null }, select: { id: true },
+      }))) {
+        await tx.smsMessage.update({ where: { id: cur.id }, data: {
+          status: "SKIPPED", lastError: "پرونده وام بایگانی شده است",
+        } });
+        await audit(tx, "SYSTEM", "SMS_SKIPPED", cur.id, {}, {
+          entityType: "SMS", loanId: cur.loanId,
+        });
         return false;
       }
       if (m.installmentId && m.loanId) {

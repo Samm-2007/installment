@@ -302,6 +302,9 @@ model SmsMessage {
   status String @default("QUEUED")
   provider String
   providerId String?
+  deliveryStatus String @default("UNCONFIRMED")
+  providerStatus Int?
+  deliveryCheckedAt DateTime?
   idempotencyKey String @unique
   actorId String
   attempts Int @default(0)
@@ -312,6 +315,7 @@ model SmsMessage {
   deliveries SmsAttempt[]
   @@index([status,availableAt])
   @@index([installmentId,kind])
+  @@index([provider,status,deliveryStatus])
 }
 model SmsAttempt {
   id String @id @default(cuid())
