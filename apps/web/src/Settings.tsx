@@ -1,9 +1,16 @@
+import { SettingsSection } from "./SettingsSection";
 import { OperationalSettings } from "./OperationalSettings";
 import { Documents, ArchivePage } from "./Records";
 import { ImportWizard } from "./Imports";
 import { useState } from "react";
 import {
   Check,
+  Building2,
+  Calculator,
+  Clock3,
+  ReceiptText,
+  Users,
+  FolderArchive,
   Download,
   History,
   Plus,
@@ -109,33 +116,37 @@ export function Settings() {
       <div className="section-heading">
         <div>
           <h2>تنظیمات دفترچه اقساط</h2>
-          <p>نرخ‌ها، روش محاسبه و دسترسی کاربران</p>
+          <p>برای دیدن و تغییر تنظیمات، روی عنوان بخش موردنظر کلیک کنید.</p>
         </div>
         <Badge tone="blue">
           <ShieldCheck size={14} />
           مدیر سیستم
         </Badge>
       </div>
-      <div className="notice blue">
-        <SlidersHorizontal size={19} />
-        <span>
-          نرخ سود، روش دیرکرد و مهلت جدید فقط برای وام‌هایی اعمال می‌شود که بعد
-          از ذخیره تنظیمات ثبت می‌شوند. شرایط وام‌های قبلی حفظ می‌شود. دسته‌بندی
-          معوقات و ترتیب تخصیص دریافت، تنظیمات عمومی هستند.
-        </span>
-      </div>
-      <div className="panel">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(
-              () => api("/settings", form, "PUT"),
-              "تنظیمات ذخیره شد",
-              false,
-            );
-          }}
+      <form
+        className="settings-form"
+        onInvalidCapture={(event) => {
+          // Reveal collapsed fields before the browser focuses a validation error.
+          const section = (event.target as HTMLElement).closest("details");
+          if (section) section.open = true;
+        }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(
+            async () => {
+              const saved = await api("/settings", form, "PUT");
+              set({ ...saved });
+            },
+            "تنظیمات ذخیره شد",
+            false,
+          );
+        }}
+      >
+        <SettingsSection
+          title="مشخصات مجموعه"
+          description="نام صندوق و واحد نمایش مبالغ"
+          icon={Building2}
         >
-          <h3>مشخصات مجموعه</h3>
           <div className="form-grid">
             <Field
               label="نام مجموعه"
@@ -149,8 +160,21 @@ export function Settings() {
               disabled
             />
           </div>
-          <div className="form-divider" />
-          <h3>پیش‌فرض وام و اقساط</h3>
+        </SettingsSection>
+        <SettingsSection
+          title="پیش‌فرض وام و اقساط"
+          description="روش محاسبه سود، نرخ سالانه و تعداد اقساط"
+          icon={Calculator}
+        >
+          <div className="notice blue">
+            <SlidersHorizontal size={19} />
+            <span>
+              نرخ سود، روش دیرکرد و مهلت جدید فقط برای وام‌هایی اعمال می‌شود که
+              بعد از ذخیره تنظیمات ثبت می‌شوند. شرایط وام‌های قبلی حفظ می‌شود.
+              دسته‌بندی معوقات و ترتیب تخصیص دریافت، تنظیمات عمومی هستند.
+            </span>
+          </div>
+
           <div className="form-grid three">
             <Select
               label="روش محاسبه سود"
@@ -180,8 +204,12 @@ export function Settings() {
             سالانه × تعداد ماه ÷ ۱۲. سررسیدها ماهانه بر اساس تقویم شمسی هستند؛
             مبلغ قسط آخر برای بستن مانده گرد می‌شود.
           </p>
-          <div className="form-divider" />
-          <h3>دیرکرد و دسته‌بندی معوقات</h3>
+        </SettingsSection>
+        <SettingsSection
+          title="دیرکرد و دسته‌بندی معوقات"
+          description="نرخ جریمه، مهلت پرداخت و ترتیب تخصیص دریافت"
+          icon={Clock3}
+        >
           <div className="form-grid three">
             <Field
               label="نرخ دیرکرد ماهانه (درصد)"
@@ -246,24 +274,35 @@ export function Settings() {
             />
             اجازه تغییر دستی روز تأخیر در فرم پرداخت، با الزام ثبت علت
           </label>
-          <div className="form-divider" />
-          <OperationalSettings form={form} update={update} />
-          <div className="form-divider" />
-          <h3>چاپ رسید</h3>
+        </SettingsSection>
+        <OperationalSettings form={form} update={update} />
+        <SettingsSection
+          title="چاپ رسید"
+          description="متنی که در پایین رسیدهای پرداخت چاپ می‌شود"
+          icon={ReceiptText}
+        >
           <TextArea
             label="متن پایین رسید"
             value={form.receiptNote}
             onChange={(v) => update("receiptNote", v)}
           />
-          <div className="form-actions">
-            <Button type="submit" tone="primary" disabled={busy}>
-              <Check size={18} />
-              ذخیره تنظیمات
-            </Button>
-          </div>
-        </form>
-      </div>
-      <div className="panel">
+        </SettingsSection>
+        <div className="settings-save-bar">
+          <p>
+            با بستن بخش‌ها، ویرایش‌های شما حفظ می‌شود. در پایان تغییرات را ذخیره
+            کنید.
+          </p>
+          <Button type="submit" tone="primary" disabled={busy}>
+            <Check size={18} />
+            ذخیره تنظیمات
+          </Button>
+        </div>
+      </form>
+      <SettingsSection
+        title="کاربران و سطح دسترسی"
+        description="افزودن کاربر و مدیریت دسترسی مدیر و اپراتور"
+        icon={Users}
+      >
         <div className="section-heading">
           <div>
             <h3>کاربران و سطح دسترسی</h3>
@@ -310,8 +349,21 @@ export function Settings() {
             </tr>
           ))}
         </Table>
-      </div>
-      <div className="panel">
+      </SettingsSection>
+      <SettingsSection
+        title="ورود اطلاعات، اسناد و بایگانی"
+        description="ورود Excel، بررسی اسناد و بازیابی پرونده‌ها"
+        icon={FolderArchive}
+      >
+        <div className="service-badges">
+          <Badge
+            tone={data.services.storage.configured ? "success" : "warning"}
+          >
+            {data.services.storage.configured
+              ? "ذخیره‌ساز مدارک پیکربندی شده"
+              : "ذخیره‌ساز مدارک پیکربندی نشده"}
+          </Badge>
+        </div>
         <div className="section-heading">
           <div>
             <h3>ورود اطلاعات، اسناد و بایگانی</h3>
@@ -345,8 +397,12 @@ export function Settings() {
             بایگانی و بازیابی پرونده‌ها
           </Button>
         </div>
-      </div>
-      <div className="panel">
+      </SettingsSection>
+      <SettingsSection
+        title="سوابق و خروجی اطلاعات"
+        description="تاریخچه عملیات و دریافت خروجی اطلاعات"
+        icon={History}
+      >
         <div className="section-heading">
           <div>
             <h3>سوابق و خروجی اطلاعات</h3>
@@ -392,7 +448,7 @@ export function Settings() {
             خروجی JSON اطلاعات
           </Button>
         </div>
-      </div>
+      </SettingsSection>
     </>
   );
 }

@@ -2070,3 +2070,61 @@ tbody tr.late-row {
     max-width: none;
   }
 }
+
+/* Independent settings sections remain collapsed until requested. */
+.settings-section {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  margin-bottom: 12px;
+  overflow: clip;
+}
+.settings-section > summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 19px 22px;
+  cursor: pointer;
+  list-style: none;
+}
+.settings-section > summary::-webkit-details-marker { display: none; }
+.settings-section > summary:hover { background: #f8faff; }
+.settings-section > summary:focus-visible { outline: 2px solid #2459b8; outline-offset: -3px; border-radius: 12px; }
+.settings-section-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  background: #eef4ff;
+  color: #2459b8;
+}
+.settings-section-label { display: grid; gap: 5px; flex: 1; min-width: 0; }
+.settings-section-label strong { font-size: 14px; }
+.settings-section-label small { color: var(--muted); font-size: 11px; line-height: 1.8; }
+.settings-section-chevron { color: #8290a5; flex-shrink: 0; transition: transform .15s ease; }
+.settings-section[open] { border-color: #b8cbee; }
+.settings-section[open] > summary { background: #f8faff; border-bottom: 1px solid #e7edf6; }
+.settings-section[open] > summary .settings-section-chevron { transform: rotate(180deg); }
+.settings-section-content { padding: 23px; }
+.settings-save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  margin: 18px 0 26px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.settings-save-bar p { font-size: 12px; color: var(--muted); line-height: 1.9; }
+.settings-save-bar .button { flex-shrink: 0; }
+@media (max-width: 600px) {
+  .settings-section > summary { padding: 16px 14px; gap: 11px; }
+  .settings-section-label strong { font-size: 13px; }
+  .settings-section-content { padding: 17px 14px; }
+  .settings-save-bar { flex-direction: column; align-items: stretch; padding: 16px; }
+  .settings-save-bar .button { justify-content: center; }
+}

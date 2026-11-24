@@ -174,6 +174,7 @@ test("complete installment-book workflow on the Docker stack", async ({
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
 
   await nav.getByRole("button", { name: "تنظیمات", exact: true }).click();
+  await page.getByText("دیرکرد و دسته‌بندی معوقات", { exact: true }).click();
   await expect(page.getByLabel("نرخ دیرکرد ماهانه (درصد)")).toHaveValue("6");
   await page.getByLabel("نرخ دیرکرد ماهانه (درصد)").fill("6.5");
   await Promise.all([
