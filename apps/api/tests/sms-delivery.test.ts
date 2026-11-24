@@ -8,17 +8,22 @@ afterEach(() => {
   else process.env.SMS_API_KEY = originalKey;
 });
 test("carrier acceptance remains pending and every documented terminal status is distinct", () => {
-  for (const code of [1, 2, 4, 5]) expect(deliveryState(code)).toBe("PENDING");
+  for (const code of [0, 1, 2, 4, 5]) expect(deliveryState(code)).toBe("PENDING");
   for (const [code, state] of [
     [10, "DELIVERED"],
     [6, "FAILED"],
     [11, "UNDELIVERED"],
     [13, "CANCELLED"],
     [14, "BLOCKED"],
-    [100, "INVALID"],
   ] as const)
     expect(deliveryState(code)).toBe(state);
   expect(deliveryState(999)).toBe("UNCONFIRMED");
+});
+test("a transient 100 remains unconfirmed until 48 hours after actual send", () => {
+  const now = new Date("2026-11-24T18:30:00Z");
+  expect(deliveryState(100)).toBe("UNCONFIRMED");
+  expect(deliveryState(100, new Date(now.getTime() - 15000), now)).toBe("UNCONFIRMED");
+  expect(deliveryState(100, new Date(now.getTime() - 48 * 60 * 60 * 1000), now)).toBe("INVALID");
 });
 test("delivery lookup batches ids and ignores unrequested messages", async () => {
   process.env.SMS_API_KEY = "fixture-key";
