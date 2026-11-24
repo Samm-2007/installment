@@ -121,10 +121,18 @@ export async function syncSmsDelivery(readStatuses = kavenegarStatuses) {
     return { checked: 0, changed: 0 };
   const messages = await db.smsMessage.findMany({
     where: { provider: "kavenegar", status: "SENT", providerId: { not: null },
-      deliveryStatus: { in: ["UNCONFIRMED", "PENDING"] },
-      OR: [{ deliveryCheckedAt: null }, { deliveryCheckedAt: { lt: new Date(Date.now() - 60000) } }],
+      AND: [
+        { OR: [
+          { deliveryStatus: { in: ["UNCONFIRMED", "PENDING"] } },
+          { deliveryStatus: "INVALID", providerStatus: 100, deliveries: { some: {
+            status: "SENT", createdAt: { gt: new Date(Date.now() - 48 * 60 * 60 * 1000) },
+          } } },
+        ] },
+        { OR: [{ deliveryCheckedAt: null }, { deliveryCheckedAt: { lt: new Date(Date.now() - 60000) } }] },
+      ],
     },
     orderBy: { deliveryCheckedAt: { sort: "asc", nulls: "first" } }, take: 100,
+    include: { deliveries: { where: { status: "SENT" }, orderBy: { createdAt: "desc" }, take: 1 } },
   });
   if (!messages.length) return { checked: 0, changed: 0 };
   const entries = await readStatuses(messages.map((m) => m.providerId!));
@@ -132,16 +140,16 @@ export async function syncSmsDelivery(readStatuses = kavenegarStatuses) {
   for (const message of messages) {
     const entry = entries.find((e) => String(e.messageid) === message.providerId);
     if (!entry) continue;
-    const state = deliveryState(entry.status);
+    const state = deliveryState(entry.status, message.deliveries[0]?.createdAt ?? message.createdAt);
     await db.$transaction(async (tx) => {
       await lock(tx, "sms:" + message.id);
       const current = await tx.smsMessage.findUniqueOrThrow({ where: { id: message.id } });
-      if (current.status !== "SENT" || !["UNCONFIRMED", "PENDING"].includes(current.deliveryStatus)) return;
+      if (current.status !== "SENT" || !["UNCONFIRMED", "PENDING", "INVALID"].includes(current.deliveryStatus)) return;
       await tx.smsMessage.update({ where: { id: message.id }, data: {
         deliveryStatus: state, providerStatus: entry.status, deliveryCheckedAt: new Date(),
       } });
       checked++;
-      if (current.providerStatus === entry.status) return;
+      if (current.providerStatus === entry.status && current.deliveryStatus === state) return;
       changed++;
       await tx.smsAttempt.create({ data: { messageId: message.id,
         status: "DELIVERY_" + state, providerId: message.providerId,

@@ -784,11 +784,16 @@ describe("object storage and reminders", () => {
     const r = await req(`/loans/${l.id}/messages`, { text: "پیام تست تحویل", reason: "آزمون", idempotencyKey: crypto.randomUUID() });
     expect(r.status).toBe(200);
     await dispatchSms(async () => ({ status: "SENT", providerId: "987654321", detail: "accepted" }));
-    let code = 5;
+    let code = 100;
     const statuses = async (ids: string[]) => {
       expect(ids).toContain("987654321");
       return [{ messageid: 987654321, status: code, statustext: code === 5 ? "ارسال به مخابرات" : "تحویل شد" }];
     };
+    await syncSmsDelivery(statuses);
+    expect(await db.smsMessage.findUnique({ where: { id: r.data.id } })).toMatchObject({ status: "SENT", deliveryStatus: "UNCONFIRMED", providerStatus: 100 });
+    // Recover records that the previous release prematurely marked INVALID.
+    await db.smsMessage.update({ where: { id: r.data.id }, data: { deliveryStatus: "INVALID", deliveryCheckedAt: new Date(0) } });
+    code = 5;
     await syncSmsDelivery(statuses);
     expect(await db.smsMessage.findUnique({ where: { id: r.data.id } })).toMatchObject({ status: "SENT", deliveryStatus: "PENDING", providerStatus: 5 });
     expect(await syncSmsDelivery(async () => { throw new Error("cooldown must prevent fetch"); })).toEqual({ checked: 0, changed: 0 });

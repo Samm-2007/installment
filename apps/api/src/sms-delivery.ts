@@ -1,11 +1,14 @@
-export const deliveryState = (code: number) => {
+export const deliveryState = (code: number, sentAt?: Date, now = new Date()) => {
   if (code === 10) return "DELIVERED";
-  if ([1, 2, 4, 5].includes(code)) return "PENDING";
+  if ([0, 1, 2, 4, 5].includes(code)) return "PENDING";
   if (code === 6) return "FAILED";
   if (code === 11) return "UNDELIVERED";
   if (code === 13) return "CANCELLED";
   if (code === 14) return "BLOCKED";
-  if (code === 100) return "INVALID";
+  // A newly accepted message may temporarily be absent from the status index.
+  // Only stop polling a 100 response after the documented 48-hour lookup window.
+  if (code === 100 && sentAt && now.getTime() - sentAt.getTime() >= 48 * 60 * 60 * 1000)
+    return "INVALID";
   return "UNCONFIRMED";
 };
 export type ProviderStatus = {
