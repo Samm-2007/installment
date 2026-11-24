@@ -19,6 +19,8 @@ import {
 import {
   smsStatus,
   queueManualReminder,
+  queueDirectSms,
+  syncSmsDelivery,
   changeSms,
   planReminders,
 } from "./sms";
@@ -557,12 +559,17 @@ const app = new Elysia({ serve: { maxRequestBodySize: 25 * 1024 * 1024 } })
           return changed;
         }),
       )
-      .get("/api/sms", () =>
+      .get("/api/sms", ({ query }) =>
         db.smsMessage.findMany({
+          where: query.loanId ? { loanId: query.loanId } : {},
           orderBy: { createdAt: "desc" },
           take: 200,
           include: { deliveries: { orderBy: { createdAt: "asc" } } },
         }),
+      )
+      .post("/api/sms/status", () => syncSmsDelivery())
+      .post("/api/loans/:id/messages", ({ user, params, body }) =>
+        queueDirectSms(user!, params.id, obj(body)),
       )
       .post("/api/sms/plan", async ({ user }) => {
         admin(user!);

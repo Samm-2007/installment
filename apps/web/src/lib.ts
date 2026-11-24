@@ -44,6 +44,8 @@ export const documentLabels: Record<string, string> = {
   IMPORT_UPLOADED: "ثبت فایل ورودی",
   IMPORT_PREVIEWED: "پیش‌نمایش ورود",
   IMPORT_COMMITTED: "اعمال ورود اطلاعات",
+  SMS_DIRECT_REQUESTED: "درخواست پیامک مستقیم",
+  SMS_DELIVERY_UPDATED: "به‌روزرسانی وضعیت تحویل پیامک",
   SMS_QUEUED: "پیامک در صف",
   SMS_SENT: "پذیرش پیامک توسط سرویس",
   SMS_SIMULATED: "پیامک آزمایشی بدون ارسال",

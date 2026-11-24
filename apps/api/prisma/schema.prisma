@@ -49,12 +49,17 @@ model Settings {
   settlementPenaltyWaiverPercent Decimal @default(0) @db.Decimal(8,4)
   settlementApprovalRequired Boolean @default(true)
   smsEnabled Boolean @default(false)
-  smsBeforeDays Int @default(3)
+  smsBeforeDays Int @default(0)
   smsOverdueEveryDays Int @default(7)
+  smsReminderDays Int[] @default([0])
+  smsOverdueDays Int[] @default([1, 2, 3])
+  smsOverdueMode String @default("DAYS")
+  smsMaxReminders Int @default(0)
+  smsMinute Int @default(0)
   smsHour Int @default(9)
   smsPaymentConfirmation Boolean @default(true)
-  smsReminderTemplate String @default("{name} عزیز، قسط {installment} وام {loan} به مبلغ {amount} ریال در تاریخ {dueDate} سررسید می‌شود. {organization}")
-  smsOverdueTemplate String @default("{name} عزیز، مانده قسط {installment} وام {loan} با دیرکرد {amount} ریال است. لطفاً برای پرداخت اقدام کنید. {organization}")
+  smsReminderTemplate String @default("مشتری گرامی صندوق قرض الحسنه مادر، قسط شماره {installment} شما در تاریخ {dueDate} {dueStatus}. لطفاً در اسرع وقت نسبت به پرداخت آن اقدام فرمایید.")
+  smsOverdueTemplate String @default("مشتری گرامی صندوق قرض الحسنه مادر، قسط شماره {installment} شما سررسید شده است. لطفاً در اسرع وقت نسبت به پرداخت آن اقدام فرمایید.")
   smsPaymentTemplate String @default("{name} عزیز، دریافت {amount} ریال بابت وام {loan} با رسید {receipt} ثبت شد. {organization}")
   updatedAt DateTime @updatedAt
 }
@@ -297,6 +302,9 @@ model SmsMessage {
   status String @default("QUEUED")
   provider String
   providerId String?
+  deliveryStatus String @default("UNCONFIRMED")
+  providerStatus Int?
+  deliveryCheckedAt DateTime?
   idempotencyKey String @unique
   actorId String
   attempts Int @default(0)
@@ -306,6 +314,8 @@ model SmsMessage {
   updatedAt DateTime @updatedAt
   deliveries SmsAttempt[]
   @@index([status,availableAt])
+  @@index([installmentId,kind])
+  @@index([provider,status,deliveryStatus])
 }
 model SmsAttempt {
   id String @id @default(cuid())

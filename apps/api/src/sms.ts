@@ -1,4 +1,4 @@
-import { Decimal, dayDiff, iso, money, today, toJalali } from "@mehran/domain";
+import { dayDiff, money, today, toJalali } from "@mehran/domain";
 import type { Prisma, User } from "./generated/prisma/client";
 import { db } from "./db";
 import {
@@ -12,15 +12,15 @@ import {
   viewLoan,
   type LoadedLoan,
 } from "./service";
+import { deliveryState, kavenegarStatuses } from "./sms-delivery";
+import { scheduleClock, scheduleKind } from "./sms-schedule";
 export function smsStatus() {
   const provider = process.env.SMS_PROVIDER ?? "disabled";
   return {
     provider,
     configured:
       provider === "log" ||
-      (provider === "kavenegar" &&
-        !!process.env.SMS_API_KEY &&
-        !!process.env.SMS_SENDER) ||
+      (provider === "kavenegar" && !!process.env.SMS_API_KEY?.trim()) ||
       (provider === "http" && !!process.env.SMS_HTTP_URL),
     simulation: provider === "log",
   };
@@ -90,6 +90,73 @@ export async function enqueuePaymentSms(
     actorId: u.id,
   });
 }
+export async function queueDirectSms(u: User, loanId: string, b: any) {
+  return db.$transaction(async (tx) => {
+    await lock(tx, loanId);
+    const loan = await getLoan(loanId, tx);
+    const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
+    if (!settings.smsEnabled || !smsStatus().configured)
+      fail("ابتدا پیامک را در تنظیمات و env فعال کنید");
+    const body = text(b.text, 1000, true);
+    const key = `direct:${loanId}:${text(b.idempotencyKey, 100, true)}`;
+    const reason = text(b.reason, 1000, true);
+    const existing = await tx.smsMessage.findUnique({ where: { idempotencyKey: key } });
+    if (existing) {
+      if (existing.text !== body || existing.actorId !== u.id)
+        fail("شناسه ارسال قبلاً برای پیام دیگری استفاده شده است");
+      return existing;
+    }
+    const message = await enqueue(tx, {
+      memberId: loan.memberId, loanId, phone: loan.member.phone,
+      kind: "DIRECT", text: body, idempotencyKey: key, actorId: u.id,
+    });
+    await audit(tx, u.id, "SMS_DIRECT_REQUESTED", message.id, { loanId },
+      { entityType: "SMS", loanId, reason });
+    return message;
+  });
+}
+
+export async function syncSmsDelivery(readStatuses = kavenegarStatuses) {
+  if (smsStatus().provider !== "kavenegar" || !smsStatus().configured)
+    return { checked: 0, changed: 0 };
+  const messages = await db.smsMessage.findMany({
+    where: { provider: "kavenegar", status: "SENT", providerId: { not: null },
+      deliveryStatus: { in: ["UNCONFIRMED", "PENDING"] },
+      OR: [{ deliveryCheckedAt: null }, { deliveryCheckedAt: { lt: new Date(Date.now() - 60000) } }],
+    },
+    orderBy: { deliveryCheckedAt: { sort: "asc", nulls: "first" } }, take: 100,
+  });
+  if (!messages.length) return { checked: 0, changed: 0 };
+  const entries = await readStatuses(messages.map((m) => m.providerId!));
+  let checked = 0, changed = 0;
+  for (const message of messages) {
+    const entry = entries.find((e) => String(e.messageid) === message.providerId);
+    if (!entry) continue;
+    const state = deliveryState(entry.status);
+    await db.$transaction(async (tx) => {
+      await lock(tx, "sms:" + message.id);
+      const current = await tx.smsMessage.findUniqueOrThrow({ where: { id: message.id } });
+      if (current.status !== "SENT" || !["UNCONFIRMED", "PENDING"].includes(current.deliveryStatus)) return;
+      await tx.smsMessage.update({ where: { id: message.id }, data: {
+        deliveryStatus: state, providerStatus: entry.status, deliveryCheckedAt: new Date(),
+      } });
+      checked++;
+      if (current.providerStatus === entry.status) return;
+      changed++;
+      await tx.smsAttempt.create({ data: { messageId: message.id,
+        status: "DELIVERY_" + state, providerId: message.providerId,
+        detail: `${entry.status} — ${entry.statustext}`,
+      } });
+      await audit(tx, "SYSTEM", "SMS_DELIVERY_UPDATED", message.id, {}, {
+        entityType: "SMS", loanId: message.loanId ?? undefined,
+        before: { deliveryStatus: current.deliveryStatus, providerStatus: current.providerStatus },
+        after: { deliveryStatus: state, providerStatus: entry.status },
+      });
+    });
+  }
+  return { checked, changed };
+}
+
 export async function queueManualReminder(u: User, loanId: string, b: any) {
   return db.$transaction(async (tx) => {
     await lock(tx, loanId);
@@ -108,7 +175,8 @@ export async function queueManualReminder(u: User, loanId: string, b: any) {
         installment: String(row.index),
         amount: money(row.remaining),
         dueDate: toJalali(row.dueDate),
-        lateDays: String(row.lateDays),
+        lateDays: String(Math.max(0, dayDiff(today(), row.dueDate))),
+        dueStatus: dayDiff(row.dueDate, today()) > 0 ? "سررسید می‌شود" : "سررسید شده است",
         organization: s.organization,
       },
     );
@@ -138,15 +206,8 @@ export async function planReminders(now = new Date()) {
   const s = await db.settings.findUniqueOrThrow({ where: { id: 1 } }),
     config = smsStatus();
   if (!s.smsEnabled || !config.configured) return { queued: 0, disabled: true };
-  const date = today(),
-    hour = Number(
-      new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Tehran",
-        hour: "2-digit",
-        hour12: false,
-      }).format(now),
-    );
-  if (hour < s.smsHour) return { queued: 0 };
+  const { date, ready } = scheduleClock(now, s);
+  if (!ready) return { queued: 0 };
   const loans = await db.loan.findMany({
     where: { deletedAt: null },
     include: loanInclude,
@@ -155,33 +216,37 @@ export async function planReminders(now = new Date()) {
   for (const l of loans)
     for (const row of viewLoan(l, date).installments) {
       if (row.remaining === "0") continue;
-      const kind =
-        dayDiff(row.dueDate, date) === s.smsBeforeDays
-          ? "REMINDER"
-          : row.lateDays > 0 && row.lateDays % s.smsOverdueEveryDays === 0
-            ? "OVERDUE"
-            : null;
+      const kind = scheduleKind(s, row, date);
       if (!kind) continue;
       const key = `scheduled:${date}:${kind}:${row.id}`;
       await db.$transaction(async (tx) => {
         await lock(tx, l.id);
-        if (await tx.smsMessage.findUnique({ where: { idempotencyKey: key } }))
-          return;
-        const current = viewLoan(
-          await getLoan(l.id, tx),
-          date,
-        ).installments.find((i) => i.id === row.id);
-        if (!current || current.remaining === "0") return;
+        if (await tx.smsMessage.findFirst({ where: {
+          installmentId: row.id,
+          idempotencyKey: { startsWith: `scheduled:${date}:` },
+        } })) return;
+        const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
+        const current = viewLoan(await getLoan(l.id, tx), date).installments.find((i) => i.id === row.id);
+        if (!settings.smsEnabled || !scheduleClock(now, settings).ready ||
+          !current || scheduleKind(settings, current, date) !== kind) return;
+        if (settings.smsMaxReminders > 0) {
+          const count = await tx.smsMessage.count({ where: {
+            installmentId: row.id, kind: { in: ["REMINDER", "OVERDUE"] },
+            status: { notIn: ["CANCELLED", "SKIPPED"] },
+          } });
+          if (count >= settings.smsMaxReminders) return;
+        }
         const body = render(
-          kind === "REMINDER" ? s.smsReminderTemplate : s.smsOverdueTemplate,
+          kind === "REMINDER" ? settings.smsReminderTemplate : settings.smsOverdueTemplate,
           {
             name: l.member.fullName,
             loan: String(l.externalId ?? l.number),
             installment: String(row.index),
             amount: money(current.remaining),
             dueDate: toJalali(row.dueDate),
-            lateDays: String(current.lateDays),
-            organization: s.organization,
+            lateDays: String(Math.max(0, dayDiff(date, current.dueDate))),
+            dueStatus: dayDiff(current.dueDate, date) > 0 ? "سررسید می‌شود" : "سررسید شده است",
+            organization: settings.organization,
           },
         );
         await enqueue(tx, {
@@ -229,13 +294,15 @@ export async function sendSms(m: {
   try {
     if (config.provider === "kavenegar") {
       const r = await fetch(
-        `https://api.kavenegar.com/v1/${encodeURIComponent(process.env.SMS_API_KEY!)}/sms/send.json`,
+        `https://api.kavenegar.com/v1/${encodeURIComponent(process.env.SMS_API_KEY!.trim())}/sms/send.json`,
         {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({
             receptor: m.phone,
-            sender: process.env.SMS_SENDER!,
+            ...(process.env.SMS_SENDER?.trim()
+              ? { sender: process.env.SMS_SENDER.trim() }
+              : {}),
             message: m.text,
           }),
           signal: AbortSignal.timeout(15000),
@@ -372,6 +439,17 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
         );
         return false;
       }
+      if (cur.kind === "DIRECT" && cur.loanId && !(await tx.loan.findFirst({
+        where: { id: cur.loanId, deletedAt: null }, select: { id: true },
+      }))) {
+        await tx.smsMessage.update({ where: { id: cur.id }, data: {
+          status: "SKIPPED", lastError: "پرونده وام بایگانی شده است",
+        } });
+        await audit(tx, "SYSTEM", "SMS_SKIPPED", cur.id, {}, {
+          entityType: "SMS", loanId: cur.loanId,
+        });
+        return false;
+      }
       if (m.installmentId && m.loanId) {
         const loan = await tx.loan.findUnique({
           where: { id: m.loanId },
@@ -381,12 +459,17 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms) {
           loan && !loan.deletedAt
             ? viewLoan(loan).installments.find((i) => i.id === m.installmentId)
             : null;
-        if (!row || row.remaining === "0") {
+        const scheduled = cur.kind === "REMINDER" || cur.kind === "OVERDUE";
+        const clock = scheduleClock(new Date(), s);
+        if (scheduled && !clock.ready) return false;
+        const expired = scheduled && (cur.idempotencyKey.split(":")[1] !== clock.date ||
+          !row || scheduleKind(s, row, clock.date) !== cur.kind);
+        if (!row || row.remaining === "0" || expired) {
           await tx.smsMessage.update({
             where: { id: m.id },
             data: {
               status: "SKIPPED",
-              lastError: "قسط تسویه یا پرونده بایگانی شده است",
+              lastError: expired ? "زمان‌بندی پیام تغییر کرده یا روز ارسال گذشته است" : "قسط تسویه یا پرونده بایگانی شده است",
             },
           });
           await audit(

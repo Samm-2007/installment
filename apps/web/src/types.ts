@@ -30,6 +30,11 @@ export type Settings = {
   smsBeforeDays: number;
   smsOverdueEveryDays: number;
   smsHour: number;
+  smsMinute: number;
+  smsReminderDays: number[] | string;
+  smsOverdueDays: number[] | string;
+  smsOverdueMode: "DAYS" | "INTERVAL";
+  smsMaxReminders: number;
   smsPaymentConfirmation: boolean;
   smsReminderTemplate: string;
   smsOverdueTemplate: string;
