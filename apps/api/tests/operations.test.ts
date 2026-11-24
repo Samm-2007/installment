@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, describe, test, expect } from "bun:test";
 import ExcelJS from "exceljs";
-import { Decimal, addDays, addJalaliMonths, iso, today } from "@mehran/domain";
+import { Decimal, addDays, addJalaliMonths, iso, today, withSmsOptOut } from "@mehran/domain";
 import { app } from "../src";
 import { db } from "../src/db";
 import { dispatchSms, planReminders, sendSms, syncSmsDelivery } from "../src/sms";
@@ -773,7 +773,7 @@ describe("object storage and reminders", () => {
     await dispatchSms();
     const history = await req(`/sms?loanId=${l.id}`);
     expect(history.data).toHaveLength(1);
-    expect(history.data[0]).toMatchObject({ id: result.data.id, status: "SIMULATED", text: payload.text });
+    expect(history.data[0]).toMatchObject({ id: result.data.id, status: "SIMULATED", text: withSmsOptOut(payload.text) });
     expect(await db.document.count({ where: { kind: "SMS_DIRECT_REQUESTED", entityId: result.data.id } })).toBe(1);
   });
   test("delivery tracking separates carrier acceptance from handset delivery", async () => {
@@ -783,7 +783,17 @@ describe("object storage and reminders", () => {
     const l = await loan();
     const r = await req(`/loans/${l.id}/messages`, { text: "پیام تست تحویل", reason: "آزمون", idempotencyKey: crypto.randomUUID() });
     expect(r.status).toBe(200);
-    await dispatchSms(async () => ({ status: "SENT", providerId: "987654321", detail: "accepted" }));
+    await db.smsMessage.update({ where: { id: r.data.id }, data: { availableAt: new Date(0) } });
+    let called = false;
+    const deliver = async () => { called = true; return { status: "SENT" as const, providerId: "987654321", detail: "accepted" }; };
+    expect(await dispatchSms(deliver, new Date(`${today()}T22:00:00+03:30`))).toMatchObject({ processed: 0, deferred: true });
+    expect(called).toBe(false);
+    expect((await db.smsMessage.findUniqueOrThrow({ where: { id: r.data.id } })).attempts).toBe(0);
+    const deferredAt = new Date(`${addDays(today(), 1)}T07:00:00+03:30`);
+    await dispatchSms(async () => { throw Object.assign(new Error("ارسال به صبح موکول شد"), { availableAt: deferredAt }); }, new Date(`${today()}T12:00:00+03:30`));
+    expect(await db.smsMessage.findUnique({ where: { id: r.data.id } })).toMatchObject({ status: "RETRY", attempts: 0, availableAt: deferredAt });
+    await db.smsMessage.update({ where: { id: r.data.id }, data: { availableAt: new Date(0) } });
+    await dispatchSms(deliver, new Date(`${today()}T12:00:00+03:30`));
     let code = 100;
     const statuses = async (ids: string[]) => {
       expect(ids).toContain("987654321");
@@ -868,7 +878,7 @@ describe("object storage and reminders", () => {
         id: "test-id",
         phone: "09120000000",
         text: "fixture",
-      });
+      }, new Date(`${today()}T12:00:00+03:30`));
       expect(result.status).toBe("SENT");
       expect(called).toBe(true);
     } finally {

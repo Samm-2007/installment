@@ -148,8 +148,8 @@ export function OperationalSettings({
         <Field
           label="ساعت آغاز یادآوری به وقت تهران"
           type="number"
-          min={0}
-          max={23}
+          min={7}
+          max={21}
           value={form.smsHour}
           onChange={(v) => update("smsHour", Number(v))}
         />
@@ -167,6 +167,10 @@ export function OperationalSettings({
           onChange={(v) => update("smsPaymentConfirmation", v === "true")}
           options={{ true: "فعال", false: "غیرفعال" }}
         />
+      </div>
+      <div className="notice blue">
+        ارسال واقعی فقط بین ۰۷:۰۰ و ۲۱:۵۹ تهران انجام می‌شود. «لغو۱۱» خودکار در انتهای تمام پیام‌ها قرار می‌گیرد.
+        زمان‌های قدیمی خارج از این بازه به ۰۷:۰۰ یا ۲۱:۵۹ محدود می‌شوند. بررسی پشتیبانی برای ارسال گروهی ممکن است زمان تحویل را افزایش دهد.
       </div>
       <div className="notice blue">
         زمان‌بندی برای هر قسط پرداخت‌نشده جداگانه اجرا می‌شود؛ هر روز حداکثر یک یادآوری

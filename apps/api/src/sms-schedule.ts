@@ -31,5 +31,5 @@ export function scheduleClock(now: Date, settings: SmsSchedule) {
   }).formatToParts(now);
   const hour = Number(parts.find((p) => p.type === "hour")!.value);
   const minute = Number(parts.find((p) => p.type === "minute")!.value);
-  return { date: localDate(now), ready: hour * 60 + minute >= settings.smsHour * 60 + settings.smsMinute };
+  return { date: localDate(now), ready: hour * 60 + minute >= Math.min(21 * 60 + 59, Math.max(7 * 60, settings.smsHour * 60 + settings.smsMinute)) };
 }

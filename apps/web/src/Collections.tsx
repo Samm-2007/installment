@@ -565,9 +565,11 @@ function SmsPage({ initialLoanId = "" }: { initialLoanId?: string }) {
         />
       </div>
       <p className="help-text">
-        پذیرش سرویس، تحویل به گوشی نیست. وضعیت تحویل کاوه‌نگار خودکار بررسی
-        می‌شود؛ استعلام هر پیام حداقل یک دقیقه فاصله دارد. آخرین ۲۰۰ پیام نمایش
-        داده می‌شود.
+        پذیرش سرویس، تحویل به گوشی نیست. ارسال گروهی ممکن است در انتظار بررسی
+        پشتیبانی باشد. ارسال واقعی فقط در بازهٔ ۰۷:۰۰ تا ۲۱:۵۹ تهران انجام
+        می‌شود و «لغو۱۱» به انتهای پیام‌ها افزوده می‌شود. وضعیت تحویل کاوه‌نگار
+        خودکار بررسی می‌شود؛ استعلام هر پیام حداقل یک دقیقه فاصله دارد. آخرین
+        ۲۰۰ پیام نمایش داده می‌شود.
       </p>
       {visibleRows.length ? (
         <Table
@@ -606,6 +608,17 @@ function SmsPage({ initialLoanId = "" }: { initialLoanId?: string }) {
                 >
                   {smsLabels[r.status] ?? r.status}
                 </Badge>
+                {["QUEUED", "RETRY"].includes(r.status) &&
+                  new Date(r.availableAt).getTime() > Date.now() && (
+                    <small className="help-text">
+                      نوبت ارسال:{" "}
+                      {fa(
+                        new Date(r.availableAt).toLocaleString("fa-IR", {
+                          timeZone: "Asia/Tehran",
+                        }),
+                      )}
+                    </small>
+                  )}
               </td>
               <td>
                 {r.status === "SIMULATED" ? (
