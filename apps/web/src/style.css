@@ -742,6 +742,9 @@ tbody tr.paid-row {
 tbody tr.late-row {
   background: #fffaf1;
 }
+tbody tr.severe-row {
+  background: #fff5f5;
+}
 .void-row {
   opacity: 0.55;
 }
