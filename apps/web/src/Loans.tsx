@@ -27,6 +27,9 @@ import {
 } from "lucide-react";
 import {
   Decimal,
+  daysPastDue,
+  installmentCategory,
+  categoryByDays,
   digits,
   fromJalali,
   today,
@@ -52,18 +55,18 @@ import {
 import { RequestForm } from "./Members";
 import type { Installment, Loan, Payment, Quote } from "./types";
 
-export function category(
-  i: Installment,
-  s: { overdueDays: number; doubtfulDays: number },
-) {
-  return i.lateDays >= s.doubtfulDays
-    ? "مشکوک‌الوصول"
-    : i.lateDays >= s.overdueDays
-      ? "معوق"
-      : i.lateDays > 0
-        ? "سررسید گذشته"
-        : "جاری";
-}
+export const category = (row: Installment) => installmentCategory(row);
+const loanCategory = (loan: Loan) =>
+  loan.status === "SETTLED"
+    ? "تسویه‌شده"
+    : categoryByDays(
+        Math.max(
+          0,
+          ...loan.installments
+            .filter((row) => row.remaining !== "0")
+            .map((row) => daysPastDue(row.dueDate)),
+        ),
+      );
 export function PaymentForm({ loan, ids }: { loan: Loan; ids: string[] }) {
   const { data, close, run, busy, modal } = useApp();
   const [paidOn, setDate] = useState(toJalali(today())),
@@ -758,7 +761,8 @@ export function LoanBook({ loan }: { loan: Loan }) {
                 "مبلغ قسط",
                 "وضعیت",
                 "دریافتی بابت قسط",
-                "روز تأخیر",
+                "روز گذشته از سررسید",
+                "روز مشمول جریمه",
                 "دیرکرد باقی‌مانده",
                 "عملیات",
               ]}
@@ -769,7 +773,7 @@ export function LoanBook({ loan }: { loan: Loan }) {
                   className={
                     i.remaining === "0"
                       ? "paid-row"
-                      : i.lateDays > 0
+                      : category(i) !== "جاری"
                         ? "late-row"
                         : ""
                   }
@@ -793,7 +797,7 @@ export function LoanBook({ loan }: { loan: Loan }) {
                           ? "success"
                           : i.status === "PARTIAL"
                             ? "blue"
-                            : i.lateDays > 0
+                            : category(i) !== "جاری"
                               ? "warning"
                               : "neutral"
                       }
@@ -802,12 +806,14 @@ export function LoanBook({ loan }: { loan: Loan }) {
                         ? "پرداخت کامل"
                         : i.status === "PARTIAL"
                           ? "پرداخت ناقص"
-                          : i.lateDays > 0
-                            ? category(i, data.settings)
+                          : daysPastDue(i.dueDate) > 0
+                            ? category(i)
                             : "در انتظار"}
                     </Badge>
+                    {i.status === "PARTIAL" && <small className="help-text">{category(i)}</small>}
                   </td>
                   <td>{i.paidBase !== "0" ? money(i.paidBase) : "—"}</td>
+                  <td>{fa(i.remaining === "0" ? 0 : daysPastDue(i.dueDate))}</td>
                   <td>{fa(i.lateDays)}</td>
                   <td>{i.penalty !== "0" ? money(i.penalty) : "—"}</td>
                   <td>
@@ -1163,31 +1169,41 @@ export function LateList() {
   const rows = data.loans
     .flatMap((l) =>
       l.installments
-        .filter((i) => i.lateDays > 0 && i.remaining !== "0")
+        .filter((i) => daysPastDue(i.dueDate) > 0 && i.remaining !== "0")
         .map((i) => ({ loan: l, row: i })),
     )
-    .filter(
-      ({ row }) => filter === "all" || category(row, data.settings) === filter,
-    )
-    .sort((a, b) => b.row.lateDays - a.row.lateDays);
+    .filter(({ row }) => filter === "all" || category(row) === filter)
+    .sort((a, b) => daysPastDue(b.row.dueDate) - daysPastDue(a.row.dueDate));
   return (
     <div className="panel">
       <div className="section-heading">
         <div>
-          <h2>اقساط سررسید گذشته و معوق</h2>
-          <p>دیرکرد تا {fa(toJalali(today()))} محاسبه شده است.</p>
+          <h2>اقساط پرداخت‌نشده پس از سررسید</h2>
+          <p>
+            دسته‌بندی بر اساس روزهای گذشته از سررسید تا {fa(toJalali(today()))}{" "}
+            است؛ مهلت جریمه روی دسته اثری ندارد.
+          </p>
         </div>
         <Button
           onClick={() =>
             csv(
               "arrears.csv",
-              ["نام", "وام", "قسط", "سررسید", "روز تأخیر", "مانده"],
+              [
+                "نام",
+                "وام",
+                "قسط",
+                "سررسید",
+                "دسته",
+                "روز گذشته از سررسید",
+                "مانده",
+              ],
               rows.map(({ loan: l, row: i }) => [
                 l.member.fullName,
                 l.number,
                 i.index,
                 toJalali(i.dueDate),
-                i.lateDays,
+                category(i),
+                daysPastDue(i.dueDate),
                 i.remaining,
               ]),
             )
@@ -1204,9 +1220,10 @@ export function LateList() {
           onChange={setFilter}
           options={{
             all: "همه موارد",
-            "سررسید گذشته": "سررسید گذشته",
-            معوق: "معوق",
-            مشکوک‌الوصول: "مشکوک‌الوصول",
+            جاری: "جاری — تا ۵۹ روز پس از سررسید",
+            "سررسید گذشته": "سررسید گذشته — ۶۰ تا ۱۷۹ روز",
+            معوق: "معوق — ۱۸۰ تا ۵۳۹ روز",
+            مشکوک‌الوصول: "مشکوک‌الوصول — ۵۴۰ روز و بیشتر",
           }}
         />
         <Badge tone="warning">{fa(rows.length)} قسط</Badge>
@@ -1219,7 +1236,7 @@ export function LateList() {
             "قسط",
             "سررسید",
             "دسته",
-            "روز تأخیر",
+            "روز گذشته از سررسید",
             "مانده با دیرکرد (ریال)",
             "عملیات",
           ]}
@@ -1238,9 +1255,9 @@ export function LateList() {
               <td>{fa(i.index)}</td>
               <td className="digits">{fa(toJalali(i.dueDate))}</td>
               <td>
-                <Badge tone="warning">{category(i, data.settings)}</Badge>
+                <Badge tone={category(i) === "جاری" ? "blue" : category(i) === "مشکوک‌الوصول" ? "danger" : "warning"}>{category(i)}</Badge>
               </td>
-              <td className="danger-text">{fa(i.lateDays)}</td>
+              <td className="danger-text">{fa(daysPastDue(i.dueDate))}</td>
               <td className="amount">{money(i.remaining)}</td>
               <td>
                 <Button
@@ -1300,6 +1317,7 @@ export function LoanList({ pay = false }: { pay?: boolean }) {
                 "مانده بدون دیرکرد",
                 "دیرکرد",
                 "جمع مانده",
+                "دسته‌بندی",
               ],
               loans.map((l) => [
                 l.number,
@@ -1310,6 +1328,7 @@ export function LoanList({ pay = false }: { pay?: boolean }) {
                 l.remainingBase,
                 l.penalty,
                 l.remaining,
+                loanCategory(l),
               ]),
             )
           }
@@ -1366,16 +1385,12 @@ export function LoanList({ pay = false }: { pay?: boolean }) {
                   tone={
                     l.status === "SETTLED"
                       ? "success"
-                      : l.installments.some((i) => i.lateDays > 0)
+                      : loanCategory(l) !== "جاری"
                         ? "warning"
                         : "blue"
                   }
                 >
-                  {l.status === "SETTLED"
-                    ? "تسویه‌شده"
-                    : l.installments.some((i) => i.lateDays > 0)
-                      ? "دارای سررسید گذشته"
-                      : "جاری"}
+                  {l.status === "SETTLED" ? "تسویه‌شده" : loanCategory(l)}
                 </Badge>
               </td>
               <td>
@@ -1428,7 +1443,7 @@ export function Loans({ sub }: { sub?: string }) {
             },
             {
               id: "late",
-              title: "اقساط سررسید گذشته",
+              title: "اقساط پس از سررسید",
               description: "پیگیری معوق و مشکوک‌الوصول",
               icon: TriangleAlert,
             },

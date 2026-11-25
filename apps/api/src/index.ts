@@ -35,7 +35,7 @@ import {
 import { operationalSettings } from "./settings";
 import { Elysia } from "elysia";
 import { createHash, randomBytes } from "node:crypto";
-import { schedule } from "@mehran/domain";
+import { schedule, ARREARS_LIMITS } from "@mehran/domain";
 import { db } from "./db";
 import {
   admin,
@@ -348,8 +348,8 @@ const app = new Elysia({ serve: { maxRequestBodySize: 25 * 1024 * 1024 } })
           penaltyMode: b.penaltyMode,
           graceDays: num(b.graceDays, 0, 365, true),
           defaultCount: num(b.defaultCount, 1, 360, true),
-          overdueDays: num(b.overdueDays, 1, 3650, true),
-          doubtfulDays: num(b.doubtfulDays, 2, 36500, true),
+          overdueDays: ARREARS_LIMITS.overdue,
+          doubtfulDays: ARREARS_LIMITS.doubtful,
           penaltyFirst: b.penaltyFirst,
           allowPenaltyOverride: b.allowPenaltyOverride,
           receiptNote: text(b.receiptNote, 1000),

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   Decimal,
+  daysPastDue,
   digits,
   addDays,
   dayDiff,
@@ -45,7 +46,7 @@ export function Dashboard() {
           b.payment.createdAt.localeCompare(a.payment.createdAt),
       );
   const late = rows.filter(
-    ({ row: i }) => i.lateDays > 0 && i.remaining !== "0",
+    ({ row: i }) => daysPastDue(i.dueDate) > 0 && i.remaining !== "0",
   );
   const dueSoon = rows
     .filter(
@@ -59,10 +60,10 @@ export function Dashboard() {
     arr.reduce((s, a) => s.plus(fn(a)), new Decimal(0)).toFixed(0);
   const received = sum(payments, ({ payment: p }) => p.amount),
     paidPenalty = sum(loans, (l) => l.paidPenalty);
-  const overdue = late.filter(({ row: i }) => category(i, settings) === "معوق"),
-    doubtful = late.filter(
-      ({ row: i }) => category(i, settings) === "مشکوک‌الوصول",
-    );
+  const pastDue = late.filter(({ row: i }) => category(i) === "سررسید گذشته"),
+    currentAfterDue = late.filter(({ row: i }) => category(i) === "جاری");
+  const overdue = late.filter(({ row: i }) => category(i) === "معوق"),
+    doubtful = late.filter(({ row: i }) => category(i) === "مشکوک‌الوصول");
   const active = loans.filter((l) => l.status === "ACTIVE");
   const filtered = payments.filter(
     ({ loan: l, payment: p }) =>
@@ -95,7 +96,7 @@ export function Dashboard() {
           ?.scrollIntoView({ behavior: "smooth" }),
     },
     {
-      label: "مانده اقساط سررسید گذشته",
+      label: "مانده اقساط پرداخت‌نشده پس از سررسید",
       value: sum(late, ({ row: i }) => i.remaining),
       icon: ArrowUpLeft,
       tone: "amber",
@@ -122,14 +123,28 @@ export function Dashboard() {
     ["مانده بدون دیرکرد", money(sum(loans, (l) => l.remainingBase)), "ریال"],
     ["دیرکرد باقی‌مانده", money(sum(loans, (l) => l.penalty)), "ریال"],
     [
-      "اقساط معوق",
+      "جاری پس از سررسید (تا ۵۹ روز)",
+      fa(currentAfterDue.length) +
+        " مورد · " +
+        money(sum(currentAfterDue, ({ row: i }) => i.remaining)),
+      "ریال",
+    ],
+    [
+      "سررسید گذشته (۶۰ تا ۱۷۹ روز)",
+      fa(pastDue.length) +
+        " مورد · " +
+        money(sum(pastDue, ({ row: i }) => i.remaining)),
+      "ریال",
+    ],
+    [
+      "اقساط معوق (۱۸۰ تا ۵۳۹ روز)",
       fa(overdue.length) +
         " مورد · " +
         money(sum(overdue, ({ row: i }) => i.remaining)),
       "ریال",
     ],
     [
-      "مشکوک‌الوصول",
+      "مشکوک‌الوصول (۵۴۰ روز و بیشتر)",
       fa(doubtful.length) +
         " مورد · " +
         money(sum(doubtful, ({ row: i }) => i.remaining)),

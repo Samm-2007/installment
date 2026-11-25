@@ -209,3 +209,5 @@ export const money = (v: Decimal.Value) =>
   );
 
 export { withSmsOptOut, smsSendingWindow } from "./sms";
+
+export { ARREARS_LIMITS, daysPastDue, categoryByDays, installmentCategory } from "./arrears";

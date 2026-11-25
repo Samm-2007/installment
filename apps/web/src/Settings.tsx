@@ -17,7 +17,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
-import { toJalali } from "@mehran/domain";
+import { toJalali, ARREARS_LIMITS } from "@mehran/domain";
 import { useApp } from "./state";
 import { api, download, fa, methods, penalties } from "./lib";
 import { Badge, Button, Field, Modal, Select, Table, TextArea } from "./ui";
@@ -234,20 +234,19 @@ export function Settings() {
               onChange={(v) => update("graceDays", Number(v))}
             />
             <Field
-              label="ورود به دسته معوق پس از (روز)"
-              type="number"
-              min={1}
-              max={3650}
-              value={form.overdueDays}
-              onChange={(v) => update("overdueDays", Number(v))}
+              label="شروع سررسید گذشته (روز)"
+              value={ARREARS_LIMITS.pastDue}
+              disabled
             />
             <Field
-              label="ورود به مشکوک‌الوصول پس از (روز)"
-              type="number"
-              min={2}
-              max={36500}
-              value={form.doubtfulDays}
-              onChange={(v) => update("doubtfulDays", Number(v))}
+              label="شروع معوق (روز)"
+              value={ARREARS_LIMITS.overdue}
+              disabled
+            />
+            <Field
+              label="شروع مشکوک‌الوصول (روز)"
+              value={ARREARS_LIMITS.doubtful}
+              disabled
             />
             <Select
               label="ترتیب تخصیص مبلغ دریافت"
@@ -258,6 +257,12 @@ export function Settings() {
                 false: "ابتدا قسط، سپس دیرکرد",
               }}
             />
+          </div>
+          <div className="notice blue">
+            دسته‌بندی ثابت اقساط پرداخت‌نشده: تا ۵۹ روز پس از سررسید «جاری»، از
+            ۶۰ تا ۱۷۹ روز «سررسید گذشته»، از ۱۸۰ تا ۵۳۹ روز «معوق» و از ۵۴۰ روز
+            «مشکوک‌الوصول» است. مبنا روزهای تقویمی از سررسید است؛ مهلت بدون
+            جریمه و تغییر دستی روزهای جریمه این دسته‌بندی را تغییر نمی‌دهند.
           </div>
           <div className="formula-note">
             دیرکرد ساده = مانده قسط × نرخ ماهانه × روز تأخیر ÷ ۳۰

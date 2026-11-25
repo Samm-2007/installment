@@ -1,6 +1,8 @@
 import { Prisma, type User } from "./generated/prisma/client";
 import {
   Decimal,
+  daysPastDue,
+  installmentCategory,
   assess,
   iso,
   localDate,
@@ -147,6 +149,8 @@ export function viewLoan(l: LoadedLoan, asOf = today()) {
         ...i,
         allocations: undefined,
         ...balance,
+        daysPastDue: daysPastDue(balance.effectiveDueDate, asOf),
+        arrearsCategory: installmentCategory({ dueDate: balance.effectiveDueDate, remaining: balance.remaining }, asOf),
         originalDueDate: iso(i.dueDate),
         dueDate: balance.effectiveDueDate,
         waivedPenalty: l.adjustments

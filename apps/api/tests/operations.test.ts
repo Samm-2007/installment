@@ -3,6 +3,7 @@ import ExcelJS from "exceljs";
 import { Decimal, addDays, addJalaliMonths, iso, today, withSmsOptOut } from "@mehran/domain";
 import { app } from "../src";
 import { db } from "../src/db";
+import { viewLoan, getLoan } from "../src/service";
 import { dispatchSms, planReminders, sendSms, syncSmsDelivery } from "../src/sms";
 if (
   new URL(process.env.DATABASE_URL!).searchParams.get("schema") !==
@@ -773,6 +774,19 @@ describe("object storage and reminders", () => {
     }
     expect((await db.smsMessage.findUniqueOrThrow({ where: { id: automatic.id } })).status).toBe("SIMULATED");
     await settings({ smsAutomaticReminders: false });
+  });
+  test("arrears bands use calendar age rather than penalty grace and settings cannot override them", async () => {
+    const l = await loan({ count: 1, firstDue: today(), annualRate: 0, penaltyRate: 0, graceDays: 365 });
+    for (const [days, category] of [[59,"جاری"],[60,"سررسید گذشته"],[179,"سررسید گذشته"],[180,"معوق"],[539,"معوق"],[540,"مشکوک‌الوصول"]] as const) {
+      const row = viewLoan(await getLoan(l.id), addDays(today(), days)).installments[0];
+      expect(row.daysPastDue).toBe(days);
+      expect(row.arrearsCategory).toBe(category);
+      if (days < 365) expect(row.lateDays).toBe(0);
+    }
+    await settings({ overdueDays: 1, doubtfulDays: 2 });
+    const saved = await db.settings.findUniqueOrThrow({ where: { id: 1 } });
+    expect(saved.overdueDays).toBe(180);
+    expect(saved.doubtfulDays).toBe(540);
   });
   test("invalid scheduling settings are rejected without changing saved values", async () => {
     for (const patch of [
