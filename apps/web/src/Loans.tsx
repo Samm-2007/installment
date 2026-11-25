@@ -405,7 +405,11 @@ export function LoanBook({ loan }: { loan: Loan }) {
   const { data, go, modal, print } = useApp();
   const [selected, setSelected] = useState<string[]>([]),
     [tab, setTab] = useState("schedule");
-  const unpaid = loan.installments.filter((i) => i.remaining !== "0");
+  const paymentOrder = [...loan.installments].sort((a, b) =>
+    Number(a.remaining === "0") - Number(b.remaining === "0") ||
+    a.dueDate.localeCompare(b.dueDate) || a.index - b.index,
+  );
+  const unpaid = paymentOrder.filter((i) => i.remaining !== "0");
   const toggle = (id: string) =>
     setSelected(
       selected.includes(id)
@@ -417,7 +421,7 @@ export function LoanBook({ loan }: { loan: Loan }) {
     csv(
       `loan-${loan.number}.csv`,
       ["قسط", "سررسید", "مبلغ", "مانده قسط", "دیرکرد", "جمع مانده"],
-      loan.installments.map((i) => [
+      paymentOrder.map((i) => [
         i.index,
         toJalali(i.dueDate),
         i.amount,
@@ -767,7 +771,7 @@ export function LoanBook({ loan }: { loan: Loan }) {
                 "عملیات",
               ]}
             >
-              {loan.installments.map((i) => (
+              {paymentOrder.map((i) => (
                 <tr
                   key={i.id}
                   className={
@@ -1292,7 +1296,16 @@ export function LoanList({ pay = false }: { pay?: boolean }) {
         .join(" ")
         .includes(digits(search)) &&
       (status === "all" || l.status === status),
-  );
+  )
+    .map((loan) => ({
+      loan,
+      oldestDue: loan.installments.reduce(
+        (oldest, row) => row.remaining !== "0" && row.dueDate < oldest ? row.dueDate : oldest,
+        "9999-12-31",
+      ),
+    }))
+    .sort((a, b) => a.oldestDue.localeCompare(b.oldestDue) || a.loan.number - b.loan.number)
+    .map(({ loan }) => loan);
   return (
     <div className="panel">
       <div className="section-heading">
@@ -1300,8 +1313,8 @@ export function LoanList({ pay = false }: { pay?: boolean }) {
           <h2>{pay ? "جستجو و پرداخت قسط" : "لیست وام‌ها"}</h2>
           <p>
             {pay
-              ? "فرد یا شماره وام را پیدا کنید و دفترچه را باز کنید."
-              : "مشخصات، مانده و دفترچه اقساط هر وام"}
+              ? "وام‌ها بر اساس قدیمی‌ترین قسط پرداخت‌نشده مرتب شده‌اند؛ فرد یا شماره وام را جستجو کنید."
+              : "قدیمی‌ترین قسط پرداخت‌نشده، اولویت بالاتر در فهرست؛ پرونده‌های تسویه‌شده در انتها"}
           </p>
         </div>
         <Button
