@@ -2128,3 +2128,7 @@ tbody tr.late-row {
   .settings-save-bar { flex-direction: column; align-items: stretch; padding: 16px; }
   .settings-save-bar .button { justify-content: center; }
 }
+
+.sms-schedule-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.sms-schedule-fields legend { font-size: 12px; font-weight: 600; margin-bottom: 16px; color: var(--muted); }
+.sms-schedule-fields:disabled .field { opacity: .6; }

@@ -65,6 +65,7 @@ const fieldLabels: Record<string, string> = {
   settlementPenaltyWaiverPercent: "درصد بخشودگی در تسویه",
   settlementApprovalRequired: "تأیید تسویه در کارتابل",
   smsEnabled: "فعال بودن پیامک",
+  smsAutomaticReminders: "فعال بودن یادآوری خودکار اقساط",
   smsBeforeDays: "روزهای یادآوری پیش از سررسید",
   smsOverdueEveryDays: "فاصله یادآوری دیرکرد",
   smsHour: "ساعت یادآوری",

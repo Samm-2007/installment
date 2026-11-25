@@ -684,7 +684,7 @@ describe("object storage and reminders", () => {
       ).status,
     ).toBe(400);
     process.env.SMS_PROVIDER = "log";
-    await settings({ smsEnabled: true, smsHour: 0, smsOverdueEveryDays: 1 });
+    await settings({ smsEnabled: true, smsAutomaticReminders: true, smsHour: 0, smsOverdueEveryDays: 1 });
     const r = await req("/loans/" + l.id + "/reminders", {
       installmentId: l.installments[0].id,
       reason: "یادآوری آزمایشی",
@@ -710,7 +710,7 @@ describe("object storage and reminders", () => {
   });
   test("custom reminder days, Tehran minute, duplicate prevention and total cap", async () => {
     process.env.SMS_PROVIDER = "log";
-    await settings({ smsEnabled: true, smsReminderDays: "۳، ۱، ۰، ۱",
+    await settings({ smsEnabled: true, smsAutomaticReminders: true, smsReminderDays: "۳، ۱، ۰، ۱",
       smsOverdueMode: "DAYS", smsOverdueDays: "۱، ۲، ۳", smsMaxReminders: 4,
       smsHour: 9, smsMinute: 30 });
     const saved = await db.settings.findUniqueOrThrow({ where: { id: 1 } });
@@ -743,6 +743,36 @@ describe("object storage and reminders", () => {
     }
     const future = (await messages()).filter((r) => !r.idempotencyKey.includes(`scheduled:${today()}:`));
     expect(future.every((r) => r.status === "SKIPPED")).toBe(true);
+  });
+  test("automatic reminders can be paused without blocking manual SMS", async () => {
+    process.env.SMS_PROVIDER = "log";
+    const noon = new Date(`${today()}T12:00:00+03:30`);
+    const l = await loan({ count: 1, firstDue: today(), annualRate: 0, penaltyRate: 0 });
+    await settings({ smsEnabled: true, smsAutomaticReminders: false, smsReminderDays: [0], smsHour: 9, smsMinute: 0, smsMaxReminders: 0 });
+    expect(await planReminders(noon)).toMatchObject({ queued: 0, disabled: true });
+    await settings({ smsAutomaticReminders: true });
+    await planReminders(noon);
+    const automatic = await db.smsMessage.findFirstOrThrow({ where: { loanId: l.id, kind: "REMINDER" } });
+    await settings({ smsAutomaticReminders: false });
+    const direct = await req(`/loans/${l.id}/messages`, { text: "ارسال دستی در زمان توقف خودکار", reason: "تست توقف", idempotencyKey: crypto.randomUUID() });
+    expect(direct.status).toBe(200);
+    // A paused automatic backlog must not occupy the dispatch batch ahead of manual messages.
+    for (let batch = 0; batch < 20; batch++) {
+      await dispatchSms(undefined, noon);
+      if ((await db.smsMessage.findUniqueOrThrow({ where: { id: direct.data.id } })).status === "SIMULATED") break;
+    }
+    expect((await db.smsMessage.findUniqueOrThrow({ where: { id: direct.data.id } })).status).toBe("SIMULATED");
+    expect(await db.smsMessage.findUnique({ where: { id: automatic.id } })).toMatchObject({ status: "QUEUED", attempts: 0 });
+    expect(await planReminders(noon)).toMatchObject({ queued: 0, disabled: true });
+    await settings({ smsAutomaticReminders: true });
+    await planReminders(noon);
+    expect(await db.smsMessage.count({ where: { loanId: l.id, kind: "REMINDER" } })).toBe(1);
+    for (let batch = 0; batch < 20; batch++) {
+      await dispatchSms(undefined, noon);
+      if ((await db.smsMessage.findUniqueOrThrow({ where: { id: automatic.id } })).status === "SIMULATED") break;
+    }
+    expect((await db.smsMessage.findUniqueOrThrow({ where: { id: automatic.id } })).status).toBe("SIMULATED");
+    await settings({ smsAutomaticReminders: false });
   });
   test("invalid scheduling settings are rejected without changing saved values", async () => {
     for (const patch of [

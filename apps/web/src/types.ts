@@ -27,6 +27,7 @@ export type Settings = {
   settlementPenaltyWaiverPercent: string;
   settlementApprovalRequired: boolean;
   smsEnabled: boolean;
+  smsAutomaticReminders: boolean;
   smsBeforeDays: number;
   smsOverdueEveryDays: number;
   smsHour: number;

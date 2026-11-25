@@ -115,64 +115,11 @@ export function OperationalSettings({
             onChange={(v) => update("smsEnabled", v === "true")}
             options={{ true: "فعال", false: "غیرفعال" }}
           />
-          <Field
-            label="روزهای یادآوری پیش از سررسید"
-            value={dayText(form.smsReminderDays)}
-            onChange={(v) => update("smsReminderDays", v)}
-            placeholder="۵، ۳، ۱، ۰"
-            hint="۰ یعنی روز سررسید؛ خالی یعنی غیرفعال. بازه مجاز: ۰ تا ۶۰ روز."
-          />
           <Select
-            label="روش یادآوری دیرکرد"
-            value={form.smsOverdueMode}
-            onChange={(v) => update("smsOverdueMode", v)}
-            options={{
-              DAYS: "روزهای مشخص پس از سررسید",
-              INTERVAL: "تکرار با فاصله ثابت",
-            }}
-          />
-          {form.smsOverdueMode === "DAYS" ? (
-            <Field
-              label="روزهای ارسال پس از سررسید"
-              value={dayText(form.smsOverdueDays)}
-              onChange={(v) => update("smsOverdueDays", v)}
-              placeholder="۱، ۲، ۳، ۷، ۱۴"
-              hint="مثلاً ۱، ۲، ۳ یعنی روز اول، دوم و سوم دیرکرد. خالی یعنی غیرفعال."
-            />
-          ) : (
-            <Field
-              label="تکرار یادآوری دیرکرد هر چند روز"
-              type="number"
-              min={1}
-              max={365}
-              value={form.smsOverdueEveryDays}
-              onChange={(v) => update("smsOverdueEveryDays", Number(v))}
-            />
-          )}
-          <Field
-            label="سقف تعداد یادآوری خودکار هر قسط"
-            type="number"
-            min={0}
-            max={1000}
-            value={form.smsMaxReminders}
-            onChange={(v) => update("smsMaxReminders", Number(v))}
-            hint="مجموع پیام‌های قبل و بعد از سررسید؛ ۰ یعنی بدون سقف."
-          />
-          <Field
-            label="ساعت آغاز یادآوری به وقت تهران"
-            type="number"
-            min={7}
-            max={21}
-            value={form.smsHour}
-            onChange={(v) => update("smsHour", Number(v))}
-          />
-          <Field
-            label="دقیقه ارسال"
-            type="number"
-            min={0}
-            max={59}
-            value={form.smsMinute}
-            onChange={(v) => update("smsMinute", Number(v))}
+            label="یادآوری خودکار اقساط"
+            value={String(form.smsAutomaticReminders)}
+            onChange={(v) => update("smsAutomaticReminders", v === "true")}
+            options={{ true: "فعال", false: "غیرفعال" }}
           />
           <Select
             label="پیامک تأیید ثبت دریافت"
@@ -181,6 +128,81 @@ export function OperationalSettings({
             options={{ true: "فعال", false: "غیرفعال" }}
           />
         </div>
+        <div className="notice blue">
+          {form.smsEnabled && form.smsAutomaticReminders
+            ? "یادآوری خودکار سررسید و دیرکرد فعال است و طبق برنامه زیر ارسال می‌شود."
+            : "یادآوری خودکار اقساط متوقف است؛ برای اجرای آن، ارسال پیامک و یادآوری خودکار باید هر دو فعال باشند."}{" "}
+          خاموش کردن یادآوری خودکار، ارسال دستی را قطع نمی‌کند. پیامک تأیید
+          پرداخت تنظیم مستقل دارد. یادآوری‌های خودکار در صف نیز تا فعال‌سازی
+          دوباره ارسال نمی‌شوند؛ روزهای گذشته جبران نمی‌شوند.
+        </div>
+        <fieldset
+          className="sms-schedule-fields"
+          disabled={!form.smsAutomaticReminders}
+        >
+          <legend>روزها و زمان ارسال خودکار</legend>
+          <div className="form-grid three">
+            <Field
+              label="روزهای یادآوری پیش از سررسید"
+              value={dayText(form.smsReminderDays)}
+              onChange={(v) => update("smsReminderDays", v)}
+              placeholder="۵، ۳، ۱، ۰"
+              hint="۰ یعنی روز سررسید؛ خالی یعنی غیرفعال. بازه مجاز: ۰ تا ۶۰ روز."
+            />
+            <Select
+              label="روش یادآوری دیرکرد"
+              value={form.smsOverdueMode}
+              onChange={(v) => update("smsOverdueMode", v)}
+              options={{
+                DAYS: "روزهای مشخص پس از سررسید",
+                INTERVAL: "تکرار با فاصله ثابت",
+              }}
+            />
+            {form.smsOverdueMode === "DAYS" ? (
+              <Field
+                label="روزهای ارسال پس از سررسید"
+                value={dayText(form.smsOverdueDays)}
+                onChange={(v) => update("smsOverdueDays", v)}
+                placeholder="۱، ۲، ۳، ۷، ۱۴"
+                hint="مثلاً ۱، ۲، ۳ یعنی روز اول، دوم و سوم دیرکرد. خالی یعنی غیرفعال."
+              />
+            ) : (
+              <Field
+                label="تکرار یادآوری دیرکرد هر چند روز"
+                type="number"
+                min={1}
+                max={365}
+                value={form.smsOverdueEveryDays}
+                onChange={(v) => update("smsOverdueEveryDays", Number(v))}
+              />
+            )}
+            <Field
+              label="سقف تعداد یادآوری خودکار هر قسط"
+              type="number"
+              min={0}
+              max={1000}
+              value={form.smsMaxReminders}
+              onChange={(v) => update("smsMaxReminders", Number(v))}
+              hint="مجموع پیام‌های قبل و بعد از سررسید؛ ۰ یعنی بدون سقف."
+            />
+            <Field
+              label="ساعت آغاز یادآوری به وقت تهران"
+              type="number"
+              min={7}
+              max={21}
+              value={form.smsHour}
+              onChange={(v) => update("smsHour", Number(v))}
+            />
+            <Field
+              label="دقیقه ارسال"
+              type="number"
+              min={0}
+              max={59}
+              value={form.smsMinute}
+              onChange={(v) => update("smsMinute", Number(v))}
+            />
+          </div>
+        </fieldset>
         <div className="notice blue">
           ارسال واقعی فقط بین ۰۷:۰۰ و ۲۱:۵۹ تهران انجام می‌شود. «لغو۱۱» خودکار
           در انتهای تمام پیام‌ها قرار می‌گیرد. زمان‌های قدیمی خارج از این بازه

@@ -518,7 +518,8 @@ function SmsPage({ initialLoanId = "" }: { initialLoanId?: string }) {
               disabled={
                 busy ||
                 !data.services.sms.configured ||
-                !data.settings.smsEnabled
+                !data.settings.smsEnabled ||
+                !data.settings.smsAutomaticReminders
               }
               onClick={() =>
                 void run(
@@ -606,7 +607,11 @@ function SmsPage({ initialLoanId = "" }: { initialLoanId?: string }) {
                           : "neutral"
                   }
                 >
-                  {smsLabels[r.status] ?? r.status}
+                  {!data.settings.smsAutomaticReminders &&
+                  ["REMINDER", "OVERDUE"].includes(r.kind) &&
+                  ["QUEUED", "RETRY"].includes(r.status)
+                    ? "یادآوری خودکار متوقف است"
+                    : (smsLabels[r.status] ?? r.status)}
                 </Badge>
                 {["QUEUED", "RETRY"].includes(r.status) &&
                   new Date(r.availableAt).getTime() > Date.now() && (

@@ -214,7 +214,7 @@ export async function queueManualReminder(u: User, loanId: string, b: any) {
 export async function planReminders(now = new Date()) {
   const s = await db.settings.findUniqueOrThrow({ where: { id: 1 } }),
     config = smsStatus();
-  if (!s.smsEnabled || !config.configured) return { queued: 0, disabled: true };
+  if (!s.smsEnabled || !s.smsAutomaticReminders || !config.configured) return { queued: 0, disabled: true };
   if (!config.simulation && !smsSendingWindow(now).allowed) return { queued: 0, deferred: true };
   const { date, ready } = scheduleClock(now, s);
   if (!ready) return { queued: 0 };
@@ -237,7 +237,7 @@ export async function planReminders(now = new Date()) {
         } })) return;
         const settings = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
         const current = viewLoan(await getLoan(l.id, tx), date).installments.find((i) => i.id === row.id);
-        if (!settings.smsEnabled || !scheduleClock(now, settings).ready ||
+        if (!settings.smsEnabled || !settings.smsAutomaticReminders || !scheduleClock(now, settings).ready ||
           !current || scheduleKind(settings, current, date) !== kind) return;
         if (settings.smsMaxReminders > 0) {
           const count = await tx.smsMessage.count({ where: {
@@ -420,8 +420,10 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms, now = new D
     });
   if (!smsStatus().simulation && !smsSendingWindow(now).allowed)
     return { processed: 0, deferred: true };
+  const settings = await db.settings.findUniqueOrThrow({ where: { id: 1 } });
   const pending = await db.smsMessage.findMany({
     where: {
+      ...(!settings.smsAutomaticReminders ? { kind: { notIn: ["REMINDER", "OVERDUE"] } } : {}),
       status: { in: ["QUEUED", "RETRY"] },
       availableAt: { lte: new Date() },
     },
@@ -438,6 +440,7 @@ export async function dispatchSms(deliver: typeof sendSms = sendSms, now = new D
       if (!["QUEUED", "RETRY"].includes(cur.status)) return false;
       const s = await tx.settings.findUniqueOrThrow({ where: { id: 1 } });
       if (!s.smsEnabled || !smsStatus().configured) return false;
+      if (!s.smsAutomaticReminders && ["REMINDER", "OVERDUE"].includes(cur.kind)) return false;
       if (cur.provider !== smsStatus().provider) {
         await tx.smsMessage.update({
           where: { id: m.id },

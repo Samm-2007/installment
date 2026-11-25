@@ -49,6 +49,7 @@ model Settings {
   settlementPenaltyWaiverPercent Decimal @default(0) @db.Decimal(8,4)
   settlementApprovalRequired Boolean @default(true)
   smsEnabled Boolean @default(false)
+  smsAutomaticReminders Boolean @default(false)
   smsBeforeDays Int @default(0)
   smsOverdueEveryDays Int @default(7)
   smsReminderDays Int[] @default([0])

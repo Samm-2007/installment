@@ -50,6 +50,7 @@ export function operationalSettings(b: any, previous: any) {
     settlementPenaltyWaiverPercent: percent("settlementPenaltyWaiverPercent"),
     settlementApprovalRequired: boolean("settlementApprovalRequired"),
     smsEnabled: boolean("smsEnabled"),
+    smsAutomaticReminders: boolean("smsAutomaticReminders"),
     smsBeforeDays: smsReminderDays[0] ?? 0,
     smsReminderDays,
     smsOverdueDays: days("smsOverdueDays", 1, 3650),
