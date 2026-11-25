@@ -30,6 +30,7 @@ import {
   daysPastDue,
   installmentCategory,
   categoryByDays,
+  categoryTone,
   digits,
   fromJalali,
   today,
@@ -777,8 +778,10 @@ export function LoanBook({ loan }: { loan: Loan }) {
                   className={
                     i.remaining === "0"
                       ? "paid-row"
-                      : category(i) !== "جاری"
-                        ? "late-row"
+                      : daysPastDue(i.dueDate) > 0
+                        ? category(i) === "پس از سررسید"
+                          ? "late-row"
+                          : "late-row severe-row"
                         : ""
                   }
                 >
@@ -801,8 +804,8 @@ export function LoanBook({ loan }: { loan: Loan }) {
                           ? "success"
                           : i.status === "PARTIAL"
                             ? "blue"
-                            : category(i) !== "جاری"
-                              ? "warning"
+                            : daysPastDue(i.dueDate) > 0
+                              ? categoryTone(category(i))
                               : "neutral"
                       }
                     >
@@ -814,7 +817,9 @@ export function LoanBook({ loan }: { loan: Loan }) {
                             ? category(i)
                             : "در انتظار"}
                     </Badge>
-                    {i.status === "PARTIAL" && <small className="help-text">{category(i)}</small>}
+                    {i.status === "PARTIAL" && daysPastDue(i.dueDate) > 0 && (
+                      <Badge tone={categoryTone(category(i))}>{category(i)}</Badge>
+                    )}
                   </td>
                   <td>{i.paidBase !== "0" ? money(i.paidBase) : "—"}</td>
                   <td>{fa(i.remaining === "0" ? 0 : daysPastDue(i.dueDate))}</td>
@@ -1224,7 +1229,7 @@ export function LateList() {
           onChange={setFilter}
           options={{
             all: "همه موارد",
-            جاری: "جاری — تا ۵۹ روز پس از سررسید",
+            "پس از سررسید": "پس از سررسید — ۱ تا ۵۹ روز",
             "سررسید گذشته": "سررسید گذشته — ۶۰ تا ۱۷۹ روز",
             معوق: "معوق — ۱۸۰ تا ۵۳۹ روز",
             مشکوک‌الوصول: "مشکوک‌الوصول — ۵۴۰ روز و بیشتر",
@@ -1259,7 +1264,7 @@ export function LateList() {
               <td>{fa(i.index)}</td>
               <td className="digits">{fa(toJalali(i.dueDate))}</td>
               <td>
-                <Badge tone={category(i) === "جاری" ? "blue" : category(i) === "مشکوک‌الوصول" ? "danger" : "warning"}>{category(i)}</Badge>
+                <Badge tone={categoryTone(category(i))}>{category(i)}</Badge>
               </td>
               <td className="danger-text">{fa(daysPastDue(i.dueDate))}</td>
               <td className="amount">{money(i.remaining)}</td>
@@ -1398,9 +1403,7 @@ export function LoanList({ pay = false }: { pay?: boolean }) {
                   tone={
                     l.status === "SETTLED"
                       ? "success"
-                      : loanCategory(l) !== "جاری"
-                        ? "warning"
-                        : "blue"
+                      : categoryTone(loanCategory(l))
                   }
                 >
                   {l.status === "SETTLED" ? "تسویه‌شده" : loanCategory(l)}

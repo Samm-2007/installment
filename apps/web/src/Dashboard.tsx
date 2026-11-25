@@ -61,7 +61,7 @@ export function Dashboard() {
   const received = sum(payments, ({ payment: p }) => p.amount),
     paidPenalty = sum(loans, (l) => l.paidPenalty);
   const pastDue = late.filter(({ row: i }) => category(i) === "سررسید گذشته"),
-    currentAfterDue = late.filter(({ row: i }) => category(i) === "جاری");
+    currentAfterDue = late.filter(({ row: i }) => category(i) === "پس از سررسید");
   const overdue = late.filter(({ row: i }) => category(i) === "معوق"),
     doubtful = late.filter(({ row: i }) => category(i) === "مشکوک‌الوصول");
   const active = loans.filter((l) => l.status === "ACTIVE");
@@ -123,7 +123,7 @@ export function Dashboard() {
     ["مانده بدون دیرکرد", money(sum(loans, (l) => l.remainingBase)), "ریال"],
     ["دیرکرد باقی‌مانده", money(sum(loans, (l) => l.penalty)), "ریال"],
     [
-      "جاری پس از سررسید (تا ۵۹ روز)",
+      "پس از سررسید (۱ تا ۵۹ روز)",
       fa(currentAfterDue.length) +
         " مورد · " +
         money(sum(currentAfterDue, ({ row: i }) => i.remaining)),

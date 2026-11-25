@@ -3,7 +3,7 @@ import { addDays, assess, categoryByDays, daysPastDue, installmentCategory } fro
 
 test("fixed bands have no overlap at 60, 180 and 540 days", () => {
   for (const [days, expected] of [
-    [-1,"جاری"],[0,"جاری"],[1,"جاری"],[59,"جاری"],[60,"سررسید گذشته"],
+    [-1,"جاری"],[0,"جاری"],[1,"پس از سررسید"],[59,"پس از سررسید"],[60,"سررسید گذشته"],
     [179,"سررسید گذشته"],[180,"معوق"],[539,"معوق"],[540,"مشکوک‌الوصول"],[1000,"مشکوک‌الوصول"],
   ] as const) expect(categoryByDays(days)).toBe(expected);
 });

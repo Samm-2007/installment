@@ -210,4 +210,4 @@ export const money = (v: Decimal.Value) =>
 
 export { withSmsOptOut, smsSendingWindow } from "./sms";
 
-export { ARREARS_LIMITS, daysPastDue, categoryByDays, installmentCategory } from "./arrears";
+export { ARREARS_LIMITS, daysPastDue, categoryByDays, categoryTone, installmentCategory } from "./arrears";
