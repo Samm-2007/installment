@@ -1469,6 +1469,42 @@ tbody tr.severe-row {
   font-size: 12px;
   margin: 10px 0;
 }
+.report-actions {
+  justify-content: flex-end;
+  margin-bottom: 20px;
+}
+.repayment-values {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.repayment-values > div {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+.repayment-values dt { font-size: 11px; color: #6d7e95; }
+.repayment-values dd { margin: 6px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.repayment-values small { font-size: 10px; font-weight: 400; }
+.repayment-values .report-highlight { background: #edf2f8; }
+.report-counts { display: flex; flex-wrap: wrap; gap: 12px 24px; font-size: 12px; }
+.report-loan { border-top: 1px solid var(--border); padding-top: 18px; }
+.report-loan summary { cursor: pointer; margin: 12px 0; font-size: 12px; }
+.report-explanation { line-height: 2; }
+@media (max-width: 600px) {
+  .repayment-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .member-report .document-heading { align-items: flex-start; flex-direction: column; }
+  .member-report .document-meta { grid-template-columns: 1fr; }
+}
+@media print {
+  .member-report .repayment-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .member-report .repayment-values > div { break-inside: avoid; padding: 6px; }
+  .member-report .document-meta { grid-template-columns: 1fr 1fr; }
+  .member-report h3 { break-after: avoid; }
+  .member-report .badge { display: inline-block; }
+}
 .receipt-note {
   margin-top: 25px !important;
   border-top: 1px solid var(--border);

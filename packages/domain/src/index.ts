@@ -1,6 +1,7 @@
 import Decimal from "decimal.js";
 import jalaali from "jalaali-js";
 export { Decimal };
+export { repaymentSummary, type ReportInstallment } from "./report";
 Decimal.set({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
 export const digits = (s: string) =>
   s

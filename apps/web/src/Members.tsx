@@ -1,5 +1,6 @@
 import { Attachments, Documents } from "./Records";
 import { ImportWizard } from "./Imports";
+import { MemberReport, MemberReportButton } from "./MemberReport";
 import { useState } from "react";
 import { digits, Decimal } from "@mehran/domain";
 import {
@@ -228,6 +229,7 @@ export function Members() {
                   <td>
                     <div className="row-actions">
                       <Button onClick={() => setSelected(m.id)}>پرونده</Button>
+                      <MemberReportButton member={m} />
                       <button
                         title="ویرایش فرد"
                         className="icon-button"
@@ -289,6 +291,7 @@ export function Members() {
             <span>ضامن: {member.guarantor || "—"}</span>
           </div>
           {member.notes && <p className="muted">{member.notes}</p>}
+          <MemberReport member={member} />
           <div className="record-space">
             <Attachments entityType="MEMBER" entityId={member.id} />
           </div>

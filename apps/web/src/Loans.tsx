@@ -1,4 +1,5 @@
 import { Attachments, Documents } from "./Records";
+import { MemberReportButton } from "./MemberReport";
 import {
   FinancialForm,
   RescheduleForm,
@@ -617,6 +618,7 @@ export function LoanBook({ loan }: { loan: Loan }) {
             ))}
           </div>
           <div className="row-actions">
+            <MemberReportButton member={loan.member} />
             <Button onClick={exportBook}>
               <Download size={16} />
               خروجی CSV
